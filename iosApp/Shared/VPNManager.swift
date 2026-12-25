@@ -232,6 +232,11 @@ final class VPNManager: ObservableObject {
         return "{\"status\":\"disconnected\",\"connected\":false,\"raw\":0}"
     }
 
+    /// Sends a provider message synchronously and returns the raw response text ("" on failure).
+    func providerMessage(_ message: [String: Any]) -> String {
+        sendMessageSync(message)
+    }
+
     // MARK: - Provider messages
 
     private func sendMessageSync(_ message: [String: Any]) -> String {

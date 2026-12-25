@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,106 @@ const (
 	defaultMixedPort  = 7890
 	defaultController = "127.0.0.1:9090"
 	memoryLimitBytes  = 24 << 20 // 24 MiB soft limit, Network Extension has a ~50 MiB jetsam cap
+	easyTierProxyName = "NetBox-EasyTier"
 )
+
+var (
+	easyTierMu        sync.Mutex
+	easyTierSocksPort int32
+	easyTierCIDRs     []string
+	easyTierMagicDNS  bool
+	easyTierDNSSuffix = "et.net"
+)
+
+// SetEasyTierProxy configures the local EasyTier SOCKS5 proxy that is injected into the
+// next Mihomo runtime config. Port <= 0 disables the injection.
+func SetEasyTierProxy(port int32, cidrsCsv string, magicDnsLink bool, suffix string) {
+	easyTierMu.Lock()
+	defer easyTierMu.Unlock()
+	easyTierSocksPort = port
+	easyTierCIDRs = easyTierCIDRs[:0]
+	for _, raw := range strings.Split(cidrsCsv, ",") {
+		if c := strings.TrimSpace(raw); c != "" {
+			easyTierCIDRs = append(easyTierCIDRs, c)
+		}
+	}
+	easyTierMagicDNS = magicDnsLink
+	s := strings.TrimPrefix(strings.TrimSpace(suffix), ".")
+	if s == "" {
+		s = "et.net"
+	}
+	easyTierDNSSuffix = s
+	bridgeLog("SetEasyTierProxy port=%d cidrs=%d magicDns=%v suffix=%s", port, len(easyTierCIDRs), magicDnsLink, s)
+}
+
+// applyEasyTierProxy adds a local SOCKS5 proxy entry plus rules pointing EasyTier
+// subnets at it. Rules are prepended so they win over the profile's MATCH rule.
+func applyEasyTierProxy(root map[string]any, dnsMap map[string]any) {
+	easyTierMu.Lock()
+	port := easyTierSocksPort
+	cidrs := append([]string(nil), easyTierCIDRs...)
+	magic := easyTierMagicDNS
+	suffix := easyTierDNSSuffix
+	easyTierMu.Unlock()
+	if port <= 0 {
+		return
+	}
+
+	proxies, _ := root["proxies"].([]any)
+	kept := make([]any, 0, len(proxies)+1)
+	for _, p := range proxies {
+		if m, ok := p.(map[string]any); ok {
+			if name, _ := m["name"].(string); name == easyTierProxyName {
+				continue
+			}
+		}
+		kept = append(kept, p)
+	}
+	kept = append(kept, map[string]any{
+		"name":   easyTierProxyName,
+		"type":   "socks5",
+		"server": "127.0.0.1",
+		"port":   int(port),
+		"udp":    true,
+	})
+	root["proxies"] = kept
+
+	extra := make([]any, 0, len(cidrs)+1)
+	for _, cidr := range cidrs {
+		extra = append(extra, "IP-CIDR,"+cidr+","+easyTierProxyName+",no-resolve")
+	}
+	if magic {
+		extra = append(extra, "DOMAIN-SUFFIX,"+suffix+","+easyTierProxyName)
+	}
+	if len(extra) > 0 {
+		existing, _ := root["rules"].([]any)
+		rules := make([]any, 0, len(extra)+len(existing))
+		rules = append(rules, extra...)
+		for _, r := range existing {
+			if s, ok := r.(string); ok && strings.Contains(s, easyTierProxyName) {
+				continue
+			}
+			rules = append(rules, r)
+		}
+		root["rules"] = rules
+	}
+	if magic {
+		filter, _ := dnsMap["fake-ip-filter"].([]any)
+		entry := "+." + suffix
+		found := false
+		for _, f := range filter {
+			if s, ok := f.(string); ok && s == entry {
+				found = true
+				break
+			}
+		}
+		if !found {
+			filter = append(filter, entry)
+		}
+		dnsMap["fake-ip-filter"] = filter
+		root["dns"] = dnsMap
+	}
+}
 
 var (
 	mu          sync.Mutex
@@ -188,6 +288,8 @@ func mergeRuntimeConfig(homeDir string, fd int32, addr, secret string) (string, 
 		}
 	}
 	root["dns"] = dnsMap
+
+	applyEasyTierProxy(root, dnsMap)
 
 	out, err := yaml.Marshal(root)
 	if err != nil {

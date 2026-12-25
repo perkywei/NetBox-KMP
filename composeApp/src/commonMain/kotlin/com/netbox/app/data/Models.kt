@@ -13,7 +13,7 @@ enum class ProxyMode(val value: String, val label: String) {
 
 enum class BackendKind(val label: String, val description: String) {
     ANDROID_LOCAL("Android 本地隧道", "VpnService + hev-socks5-tunnel，设备内运行 Mihomo / EasyTier"),
-    IOS_LOCAL("iOS 本地隧道", "Network Extension + 内嵌 Mihomo（gVisor TUN），EasyTier 暂未实现"),
+    IOS_LOCAL("iOS 本地隧道", "Network Extension + 内嵌 Mihomo（gVisor TUN）与 EasyTier（无 TUN + 本地 SOCKS5）"),
     IOS_REMOTE("iOS 远程控制", "通过 HTTP API 管理已运行的 Mihomo 节点"),
 }
 

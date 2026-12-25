@@ -98,6 +98,22 @@ final class IosPlatformBridgeImpl: NSObject, IosHostApi {
         VPNManager.shared.statusJSON()
     }
 
+    func easyTierStatus() -> String {
+        VPNManager.shared.providerMessage(["action": "easytier.status"])
+    }
+
+    func easyTierPeers() -> String {
+        VPNManager.shared.providerMessage(["action": "easytier.peers"])
+    }
+
+    func easyTierRoutes() -> String {
+        VPNManager.shared.providerMessage(["action": "easytier.routes"])
+    }
+
+    func easyTierCidrs() -> String {
+        VPNManager.shared.providerMessage(["action": "easytier.cidrs"])
+    }
+
     private static func topViewController(_ base: UIViewController? = nil) -> UIViewController? {
         let root = base ?? UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }

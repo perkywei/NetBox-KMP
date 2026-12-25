@@ -26,6 +26,18 @@ interface IosHostApi {
 
     /** JSON: {"status":"connected|disconnected|...","connected":true|false,"raw":0} */
     fun tunnelStatus(): String
+
+    /** JSON: {"running":true,"names":["net1"],"mode":"mihomo|easytier_only"} */
+    fun easyTierStatus(): String
+
+    /** JSON array of EasyTierPeerInfo-shaped objects (primary EasyTier instance). */
+    fun easyTierPeers(): String
+
+    /** JSON array of EasyTierRouteInfo-shaped objects (primary EasyTier instance). */
+    fun easyTierRoutes(): String
+
+    /** JSON array of CIDR strings currently routable through EasyTier. */
+    fun easyTierCidrs(): String
 }
 
 object IosHostHooks {

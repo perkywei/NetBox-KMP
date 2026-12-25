@@ -22,6 +22,8 @@
 		A1B2C3D4000000010000000D /* country.mmdb in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002300000001 /* country.mmdb */; };
 		A1B2C3D4000000010000000E /* dashboard in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002400000001 /* dashboard */; };
 		A1B2C3D4000000010000000F /* NetBoxTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002500000001 /* NetBoxTunnel.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		A1B2C3D40000000100000010 /* EasyTierBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002600000001 /* EasyTierBridge.swift */; };
+		A1B2C3D40000000100000011 /* EasyTierCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002700000001 /* EasyTierCore.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -68,6 +70,8 @@
 		A1B2C3D40000002300000001 /* country.mmdb */ = {isa = PBXFileReference; lastKnownFileType = file; path = country.mmdb; sourceTree = "<group>"; };
 		A1B2C3D40000002400000001 /* dashboard */ = {isa = PBXFileReference; lastKnownFileType = folder; path = dashboard; sourceTree = "<group>"; };
 		A1B2C3D40000002500000001 /* NetBoxTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NetBoxTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D40000002600000001 /* EasyTierBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EasyTierBridge.swift; sourceTree = "<group>"; };
+		A1B2C3D40000002700000001 /* EasyTierCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = EasyTierCore.xcframework; path = Framework/EasyTierCore.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -84,6 +88,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D40000000100000009 /* MihomoCore.xcframework in Frameworks */,
+				A1B2C3D40000000100000011 /* EasyTierCore.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -128,6 +133,7 @@
 			children = (
 				A1B2C3D40000001400000001 /* ComposeApp.framework */,
 				A1B2C3D40000001C00000001 /* MihomoCore.xcframework */,
+				A1B2C3D40000002700000001 /* EasyTierCore.xcframework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -145,6 +151,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D40000001800000001 /* PacketTunnelProvider.swift */,
+				A1B2C3D40000002600000001 /* EasyTierBridge.swift */,
 				A1B2C3D40000001900000001 /* Info.plist */,
 				A1B2C3D40000001B00000001 /* PacketTunnel.entitlements */,
 			);
@@ -307,6 +314,7 @@
 			files = (
 				A1B2C3D40000000100000007 /* Constants.swift in Sources */,
 				A1B2C3D40000000100000008 /* PacketTunnelProvider.swift in Sources */,
+				A1B2C3D40000000100000010 /* EasyTierBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

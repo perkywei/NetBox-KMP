@@ -58,7 +58,8 @@ SwiftUI App (KMP Compose)
        └─ VPNManager (NETunnelProviderManager)
             └─ NetBoxTunnel (NEPacketTunnelProvider)
                  ├─ utun fd 查找（getsockopt SYSPROTO_CONTROL）
-                 ├─ setTunnelNetworkSettings（198.18.0.1/16, DNS 198.18.0.2, MTU 9000）
+                 ├─ setTunnelNetworkSettings（Mihomo 模式：默认路由 + DNS 198.18.0.2；EasyTier-only 模式：仅 EasyTier 网段路由）
+                 ├─ EasyTierCore.xcframework（官方 easytier-ios 静态库，no_tun + 本地 SOCKS5）
                  └─ MihomoCore.xcframework（gomobile 构建，mihomo v1.19.36）
                       └─ 读取共享 App Group 内的 config.yaml / GEO / dashboard
 ```
@@ -67,7 +68,9 @@ SwiftUI App (KMP Compose)
 - Go 桥接在应用配置前合并 `tun.enable=true`、`stack=gvisor`、`file-descriptor=<utun fd>`、`auto-route=false`、`auto-detect-interface=false`、`dns-hijack=198.18.0.2:53`，并强制关闭 `geo-auto-update`。
 - 主 App 与扩展通过 App Group（默认 `group.com.netbox.app`）共享配置、GEO、dashboard 与日志。
 - `IosBackend` 可在「本地隧道」与「远端控制器」之间切换；本地模式通过 `IosHostApi` 调用 Swift `VPNManager`，远端模式使用 `RemoteMihomoClient`。
-- EasyTier 在 iOS 暂不实现；按应用分流暂不支持。
+- EasyTier 通过 `scripts/ios/build-easytier-core.sh` 构建 `EasyTierCore.xcframework`（官方 `easytier-contrib/easytier-ios`），在同一个扩展内以 `flags.no_tun = true` + `socks5_proxy = socks5://127.0.0.1:<port>` 运行；`IosEasyTier` 负责生成运行时 TOML 与 `easytier_manifest.json`，Go 桥接在 Mihomo 运行时配置中注入 `NetBox-EasyTier` SOCKS5 代理以及 `IP-CIDR` / `DOMAIN-SUFFIX` 规则（与 Android 的注入逻辑一致）。
+- EasyTier 有两种模式：Mihomo 全局模式（默认路由，规则把 EasyTier 网段导向本地 SOCKS5）与 EasyTier 独立组网模式（Mihomo 仅作为 TUN 前端，只接管 EasyTier 网段，未启动用户 Mihomo 配置）。扩展通过 `easytier.status / peers / routes / cidrs` provider message 向 App 提供状态、节点与路由。
+- iOS 不支持 EasyTier 被动模式（config-server）与按应用分流。
 
 > iOS 的 `NEPacketTunnelProvider` 需要付费开发者账号与 Network Extensions / App Groups entitlements，签名由使用方负责。
 

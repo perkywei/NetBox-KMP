@@ -603,6 +603,7 @@ private fun EasyTierConfigTab(
     bottomBarPadding: Dp = 0.dp,
 ) {
     var serverDraft by remember(settings.configServer) { mutableStateOf(settings.configServer) }
+    val isIos = com.netbox.app.common.platformBridge().platformLabel() == "iOS"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().overScrollVertical(),
@@ -613,31 +614,33 @@ private fun EasyTierConfigTab(
 
         }
 
-        item {
-            SmallTitle(text = "模式开关")
-            Card(modifier = Modifier.fillMaxWidth()) {
-                SuperSwitch(
-                    checked = settings.passiveMode,
-                    onCheckedChange = { onSaveSettings(settings.copy(passiveMode = it)) },
-                    title = "被动模式（远程管理）",
-                    summary = "开启后仅保留远程管理连接地址输入框",
-                    endActions = {
-                        HelpIconButton(
-                            onClick = {
-                                onShowHelp(
-                                    "EasyTier 被动模式",
-                                    "如果你使用官方或自建的 EasyTier 网页控制台集中管理所有设备，开启此项后只需填入 config_server 地址，无需在手机上手动写 TOML。",
-                                )
-                            },
-                            modifier = Modifier.padding(end = 10.dp),
-                        )
-                    },
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                )
+        if (!isIos) {
+            item {
+                SmallTitle(text = "模式开关")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SuperSwitch(
+                        checked = settings.passiveMode,
+                        onCheckedChange = { onSaveSettings(settings.copy(passiveMode = it)) },
+                        title = "被动模式（远程管理）",
+                        summary = "开启后仅保留远程管理连接地址输入框",
+                        endActions = {
+                            HelpIconButton(
+                                onClick = {
+                                    onShowHelp(
+                                        "EasyTier 被动模式",
+                                        "如果你使用官方或自建的 EasyTier 网页控制台集中管理所有设备，开启此项后只需填入 config_server 地址，无需在手机上手动写 TOML。",
+                                    )
+                                },
+                                modifier = Modifier.padding(end = 10.dp),
+                            )
+                        },
+                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
 
-        if (settings.passiveMode) {
+        if (settings.passiveMode && !isIos) {
             // Passive mode: strictly show ONLY the remote management URL input (+ save action)
             item {
                 SmallTitle(text = "远程管理连接")
@@ -666,13 +669,15 @@ private fun EasyTierConfigTab(
             item {
                 SmallTitle(text = "EasyTier 设置")
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    SuperSwitch(
-                        checked = settings.autoStart,
-                        onCheckedChange = { onSaveSettings(settings.copy(autoStart = it)) },
-                        title = "开机自启 EasyTier",
-                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(MiuixTheme.colorScheme.dividerLine))
+                    if (!isIos) {
+                        SuperSwitch(
+                            checked = settings.autoStart,
+                            onCheckedChange = { onSaveSettings(settings.copy(autoStart = it)) },
+                            title = "开机自启 EasyTier",
+                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(MiuixTheme.colorScheme.dividerLine))
+                    }
                     if (false) {
                         SuperSwitch(
                             checked = settings.antiNesting,

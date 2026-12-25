@@ -19,7 +19,7 @@ jobs:
   build-ios:
     name: Build unsigned iOS IPA (macOS)
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -48,6 +48,37 @@ jobs:
           go-version: '1.25.x'
           cache-dependency-path: iosApp/Go/mihomo-bridge/go.sum
 
+      - name: Setup Rust (EasyTier iOS core)
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.95
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install 1.95 --profile minimal --target aarch64-apple-ios --target aarch64-apple-ios-sim
+          rustup default 1.95
+          cargo --version
+
+      - name: Ensure protoc (EasyTier protobuf build)
+        run: |
+          set -euo pipefail
+          if ! command -v protoc >/dev/null 2>&1; then
+            brew install protobuf
+          fi
+          protoc --version
+
+      - name: Cache Rust build (EasyTier)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            dist/easytier-ios/EasyTier/target
+          key: rust-easytier-${{ runner.os }}-${{ hashFiles('scripts/ios/build-easytier-core.sh') }}
+          restore-keys: |
+            rust-easytier-${{ runner.os }}-
+
       - name: Cache Kotlin/Native and Gradle wrapper
         uses: actions/cache@v4
         with:
@@ -60,8 +91,8 @@ jobs:
 
       - name: Fix script permissions
         run: |
-          chmod +x gradlew scripts/ios/build-mihomo-core.sh
-          git update-index --chmod=+x gradlew scripts/ios/build-mihomo-core.sh || true
+          chmod +x gradlew scripts/ios/build-mihomo-core.sh scripts/ios/build-easytier-core.sh
+          git update-index --chmod=+x gradlew scripts/ios/build-mihomo-core.sh scripts/ios/build-easytier-core.sh || true
 
       - name: Build MihomoCore.xcframework
         run: |
@@ -69,6 +100,13 @@ jobs:
           bash scripts/ios/build-mihomo-core.sh
           ls -lh iosApp/Framework/
           find iosApp/Framework/MihomoCore.xcframework -maxdepth 2 -type d | sort
+
+      - name: Build EasyTierCore.xcframework
+        run: |
+          set -euo pipefail
+          bash scripts/ios/build-easytier-core.sh
+          ls -lh iosApp/Framework/
+          find iosApp/Framework/EasyTierCore.xcframework -maxdepth 2 -type d | sort
 
       - name: Archive iOS app (unsigned)
         env:

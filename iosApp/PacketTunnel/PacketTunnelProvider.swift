@@ -7,6 +7,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var proxyStarted = false
     private var tunFd: Int32 = -1
     private var gcTimer: DispatchSourceTimer?
+    private var activeMode: String = EasyTierManifest.mihomoMode
 
     private var containerURL: URL? { appGroupContainerURL() }
     private var homeDirURL: URL? {
@@ -65,6 +66,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         BridgeUpdateLogLevel("info")
         BridgeSetHomeDir(homeDir.path)
 
+        let manifest = EasyTierManifest.load(containerURL: containerURL)
+        activeMode = manifest?.mode ?? EasyTierManifest.mihomoMode
+        log("startTunnel: mode=\(activeMode) easyTierInstances=\(manifest?.instances.count ?? 0) cidrs=\(manifest?.cidrs.count ?? 0)")
+
         let configPath = homeDir.appendingPathComponent("config.yaml").path
         guard FileManager.default.fileExists(atPath: configPath) else {
             log("config.yaml not found at \(configPath)")
@@ -73,7 +78,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         log("startTunnel: setting network settings")
-        setTunnelNetworkSettings(createTunnelSettings()) { [weak self] error in
+        let settings = createTunnelSettings(mode: activeMode, cidrs: manifest?.cidrs ?? [])
+        setTunnelNetworkSettings(settings) { [weak self] error in
             guard let self = self else { return }
             if let error = error {
                 self.log("setTunnelNetworkSettings failed: \(error.localizedDescription)")
@@ -93,6 +99,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if let fdErr = fdErr {
                 self.log("BridgeSetTUNFd failed: \(fdErr.localizedDescription)")
                 completionHandler(fdErr)
+                return
+            }
+
+            // EasyTier must be up before Mihomo starts so the injected SOCKS5 proxy is reachable.
+            EasyTierRuntime.shared.configureLogging(containerURL: self.containerURL)
+            let etErr = self.applyEasyTier(manifest)
+            if !etErr.isEmpty {
+                self.log("EasyTier start issues: \(etErr)")
+            }
+            if self.activeMode == EasyTierManifest.easyTierOnlyMode,
+               let manifest = manifest,
+               !manifest.instances.isEmpty,
+               EasyTierRuntime.shared.runningNames().isEmpty {
+                self.log("EasyTier-only mode failed to start any instance")
+                completionHandler(PacketTunnelError.easyTierFailed(etErr))
                 return
             }
 
@@ -118,6 +139,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             BridgeStopProxy()
             proxyStarted = false
         }
+        EasyTierRuntime.shared.stopAll()
         completionHandler()
     }
 
@@ -153,9 +175,45 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case "get_version":
             completionHandler?(jsonData(["version": BridgeVersion() ?? "unknown"]))
 
+        case "easytier.status":
+            let manifest = EasyTierManifest.load(containerURL: containerURL)
+            let json = EasyTierRuntime.shared.statusJSON(mode: activeMode, manifest: manifest)
+            completionHandler?(json.data(using: .utf8))
+
+        case "easytier.peers":
+            completionHandler?(EasyTierRuntime.shared.peersJSON().data(using: .utf8))
+
+        case "easytier.routes":
+            completionHandler?(EasyTierRuntime.shared.routesJSON().data(using: .utf8))
+
+        case "easytier.cidrs":
+            completionHandler?(EasyTierRuntime.shared.cidrsJSON().data(using: .utf8))
+
         default:
             completionHandler?("ERR:unknown action".data(using: .utf8))
         }
+    }
+
+    // MARK: - EasyTier
+
+    /// Reconciles EasyTier instances with the manifest and hands the loopback SOCKS5
+    /// endpoint plus CIDR rules to the Mihomo Go bridge.
+    private func applyEasyTier(_ manifest: EasyTierManifest?) -> String {
+        let runtime = EasyTierRuntime.shared
+        guard let manifest = manifest, !manifest.instances.isEmpty else {
+            _ = runtime.reconcile(manifest: nil)
+            BridgeSetEasyTierProxy(0, "", false, "")
+            return ""
+        }
+        let err = runtime.reconcile(manifest: manifest)
+        if !err.isEmpty {
+            log("EasyTier reconcile error: \(err)")
+        }
+        let names = runtime.runningNames()
+        let port: Int32 = names.isEmpty ? 0 : manifest.primarySocksPort
+        BridgeSetEasyTierProxy(port, manifest.cidrs.joined(separator: ","), manifest.magicDnsLink, manifest.magicDnsSuffix)
+        log("EasyTier applied: port=\(port) cidrs=\(manifest.cidrs.count) magicDns=\(manifest.magicDnsLink) running=\(names.count)")
+        return err
     }
 
     // MARK: - Engine reload
@@ -168,6 +226,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard FileManager.default.fileExists(atPath: configPath) else {
             return "config.yaml not found"
         }
+
+        let manifest = EasyTierManifest.load(containerURL: containerURL)
+        let newMode = manifest?.mode ?? EasyTierManifest.mihomoMode
+        if newMode != activeMode {
+            return "EasyTier 模式已变化，需要重启隧道"
+        }
+        let etErr = applyEasyTier(manifest)
+        if newMode == EasyTierManifest.easyTierOnlyMode,
+           let manifest = manifest,
+           !manifest.instances.isEmpty,
+           EasyTierRuntime.shared.runningNames().isEmpty {
+            return "EasyTier 启动失败: \(etErr)"
+        }
+
         if proxyStarted {
             BridgeStopProxy()
             proxyStarted = false
@@ -190,19 +262,37 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return startErr.localizedDescription
         }
         proxyStarted = true
-        log("Mihomo reloaded")
+        log("Mihomo reloaded (mode=\(activeMode))")
         return ""
     }
 
     // MARK: - TUN configuration
 
-    private func createTunnelSettings() -> NEPacketTunnelNetworkSettings {
+    private func createTunnelSettings(mode: String, cidrs: [String]) -> NEPacketTunnelNetworkSettings {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "254.1.1.1")
 
         let ipv4 = NEIPv4Settings(
             addresses: [AppConstants.tunAddress],
             subnetMasks: [AppConstants.tunSubnetMask]
         )
+        if mode == EasyTierManifest.easyTierOnlyMode {
+            // Only take over EasyTier subnets; normal internet traffic stays outside the tunnel.
+            var routes: [NEIPv4Route] = []
+            for cidr in cidrs {
+                if let (network, mask) = ipv4NetworkAndMask(from: cidr) {
+                    routes.append(NEIPv4Route(destinationAddress: network, subnetMask: mask))
+                }
+            }
+            if routes.isEmpty {
+                // Keep the tunnel alive until EasyTier advertises routes.
+                routes.append(NEIPv4Route(destinationAddress: "172.19.0.0", subnetMask: "255.255.255.252"))
+            }
+            ipv4.includedRoutes = routes
+            settings.ipv4Settings = ipv4
+            settings.mtu = NSNumber(value: AppConstants.defaultMTU)
+            return settings
+        }
+
         ipv4.includedRoutes = [NEIPv4Route.default()]
         settings.ipv4Settings = ipv4
 
@@ -212,6 +302,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         settings.mtu = NSNumber(value: AppConstants.defaultMTU)
         return settings
+    }
+
+    private func ipv4NetworkAndMask(from cidr: String) -> (String, String)? {
+        let parts = cidr.trimmingCharacters(in: .whitespaces).split(separator: "/")
+        guard let ipPart = parts.first else { return nil }
+        let prefix = parts.count > 1 ? (Int(parts[1]) ?? 32) : 32
+        guard (0...32).contains(prefix) else { return nil }
+        let octets = ipPart.split(separator: ".").compactMap { UInt32($0) }
+        guard octets.count == 4, octets.allSatisfy({ $0 <= 255 }) else { return nil }
+        let ipInt = (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
+        let maskInt: UInt32 = prefix == 0 ? 0 : (~UInt32(0)) << UInt32(32 - prefix)
+        let net = ipInt & maskInt
+        let network = "\((net >> 24) & 0xff).\((net >> 16) & 0xff).\((net >> 8) & 0xff).\(net & 0xff)"
+        let mask = "\((maskInt >> 24) & 0xff).\((maskInt >> 16) & 0xff).\((maskInt >> 8) & 0xff).\(maskInt & 0xff)"
+        return (network, mask)
     }
 
     /// Find the utun fd created by NEPacketTunnelProvider.
@@ -254,6 +359,7 @@ enum PacketTunnelError: LocalizedError {
     case containerUnavailable
     case configNotFound
     case tunnelFDNotFound
+    case easyTierFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -263,6 +369,8 @@ enum PacketTunnelError: LocalizedError {
             return "config.yaml not found in shared container"
         case .tunnelFDNotFound:
             return "Could not find utun file descriptor"
+        case .easyTierFailed(let detail):
+            return "EasyTier failed to start: \(detail)"
         }
     }
 }

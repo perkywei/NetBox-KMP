@@ -4,6 +4,7 @@ import com.netbox.app.common.AppFile
 import com.netbox.app.common.IosHostApi
 import com.netbox.app.common.IosHostHooks
 import com.netbox.app.common.TimeFormat
+import com.netbox.app.common.json.JSONArray
 import com.netbox.app.common.json.JSONObject
 import com.netbox.app.common.platformBridge
 import com.netbox.app.data.BackendKind
@@ -21,6 +22,7 @@ import com.netbox.app.data.ProfileItem
 import com.netbox.app.data.ProxyMode
 import com.netbox.app.data.ShellResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -32,7 +34,9 @@ import kotlinx.coroutines.withContext
  *
  * Remote mode: connect to an already-running Mihomo external-controller over HTTP.
  *
- * EasyTier is intentionally not implemented on iOS for now.
+ * EasyTier: the official iOS static library runs in-process inside the same extension in
+ * no_tun mode and exposes a loopback SOCKS5 port; Mihomo's runtime config gets a
+ * NetBox-EasyTier proxy plus CIDR rules injected by the Go bridge.
  */
 class IosBackend : NetBoxBackend {
     private val host: IosHostApi? get() = IosHostHooks.api
@@ -44,7 +48,7 @@ class IosBackend : NetBoxBackend {
     override val localCoreAvailable: Boolean get() = useLocalTunnel()
     override val capabilityNote: String
         get() = if (useLocalTunnel()) {
-            "iOS Network Extension 内嵌 Mihomo 内核（gVisor TUN），接管设备流量；配置、订阅、备份、日志与 AI 助手可用。EasyTier 暂未实现。"
+            "iOS Network Extension 内嵌 Mihomo（gVisor TUN）与 EasyTier 内核：Mihomo 接管设备流量，EasyTier 以无 TUN + 本地 SOCKS5 方式并入 Mihomo 规则；配置、订阅、备份、日志与 AI 助手可用。"
         } else {
             "iOS 远程控制器模式：通过 Mihomo external-controller HTTP API 管理远端节点；配置、订阅、备份、日志与 AI 助手本地可用。"
         }
@@ -102,7 +106,10 @@ class IosBackend : NetBoxBackend {
         val statusJson = runCatching { api?.tunnelStatus().orEmpty() }.getOrDefault("")
         val statusObj = runCatching { JSONObject(statusJson) }.getOrNull()
         val vpnStatus = statusObj?.optString("status", "disconnected") ?: "disconnected"
-        val running = statusObj?.optBoolean("connected", false) == true || vpnStatus == "connected"
+        val connected = statusObj?.optBoolean("connected", false) == true || vpnStatus == "connected"
+        // In EasyTier-only mode the embedded Mihomo engine only acts as a TUN/rule front-end,
+        // so the Mihomo card should still read as stopped.
+        val running = connected && !isEasyTierOnlyTunnelActive()
 
         var version = ""
         var conns: Int? = null
@@ -127,9 +134,121 @@ class IosBackend : NetBoxBackend {
         )
     }
 
-    override suspend fun getEasyTierStatus(): EasyTierStatus = EasyTierStatus(available = false)
-    override suspend fun getEasyTierPeers(): List<EasyTierPeerInfo> = emptyList()
-    override suspend fun getEasyTierRoutes(): List<EasyTierRouteInfo> = emptyList()
+    // ---- EasyTier (iOS: embedded Rust core inside NetBoxTunnel.appex) ----
+
+    private fun isEasyTierOnlyTunnelActive(): Boolean {
+        val m = IosEasyTier.readManifest() ?: return false
+        return m.mode == IosEasyTier.MODE_EASYTIER_ONLY && m.instanceNames.isNotEmpty()
+    }
+
+    private fun tunnelState(): JSONObject? {
+        val raw = runCatching { host?.tunnelStatus().orEmpty() }.getOrDefault("")
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    private fun isTunnelUp(): Boolean {
+        val o = tunnelState() ?: return false
+        val st = o.optString("status", "disconnected")
+        return o.optBoolean("connected", false) || st == "connected" || st == "connecting" || st == "reasserting"
+    }
+
+    private fun isTunnelConnected(): Boolean {
+        val o = tunnelState() ?: return false
+        return o.optBoolean("connected", false) || o.optString("status", "") == "connected"
+    }
+
+    private suspend fun stopTunnelAndWait(): String {
+        val api = host ?: return "iOS 宿主未初始化"
+        val err = runCatching { api.stopTunnel() }.getOrElse { it.message ?: "停止隧道失败" }
+        if (err.isNotBlank()) return err
+        repeat(30) {
+            if (!isTunnelUp()) return ""
+            delay(150)
+        }
+        return ""
+    }
+
+    private suspend fun hostEasyTierMessage(block: IosHostApi.() -> String): String =
+        withContext(Dispatchers.Default) {
+            runCatching { host?.block().orEmpty() }.getOrDefault("")
+        }
+
+    private fun parseStringArray(raw: String): List<String> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(arr.length()) { i -> arr.optString(i).trim() }.filter { it.isNotBlank() }
+    }
+
+    override suspend fun getEasyTierStatus(): EasyTierStatus {
+        if (!useLocalTunnel()) return EasyTierStatus(available = false)
+        val manifest = IosEasyTier.readManifest()
+        val desired = manifest?.instanceNames.orEmpty()
+        val connected = isTunnelConnected()
+        var activeNames: List<String> = emptyList()
+        if (connected) {
+            val raw = hostEasyTierMessage { easyTierStatus() }
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            val parsed = raw.trimStart().startsWith("{") && obj != null
+            if (parsed) {
+                obj!!.optJSONArray("names")?.let { arr ->
+                    activeNames = List(arr.length()) { i -> arr.optString(i) }
+                        .filter { it.isNotBlank() }
+                }
+            } else {
+                // Provider did not answer with JSON (tunnel starting): fall back to desired.
+                activeNames = desired
+            }
+        }
+        val running = connected && activeNames.isNotEmpty()
+        val peers = if (running) getEasyTierPeers() else emptyList()
+        val settings = loadEasyTierSettings()
+        return EasyTierStatus(
+            available = true,
+            running = running,
+            activeCount = activeNames.size,
+            rssKb = 0L,
+            passiveMode = settings.passiveMode,
+            configServer = settings.configServer,
+            version = IosEasyTier.VERSION,
+            activeNetworks = activeNames.sorted(),
+            peerCount = if (running) peers.size else null,
+        )
+    }
+
+    override suspend fun getEasyTierPeers(): List<EasyTierPeerInfo> {
+        if (!useLocalTunnel()) return emptyList()
+        val raw = hostEasyTierMessage { easyTierPeers() }
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.optJSONObject(i) ?: return@List null
+            EasyTierPeerInfo(
+                ipv4 = o.optString("ipv4", "-").ifBlank { "-" },
+                hostname = o.optString("hostname", "-").ifBlank { "-" },
+                cost = o.optString("cost", "-").ifBlank { "-" },
+                latMs = o.optString("latMs", "-").ifBlank { "-" },
+                tunnelProto = o.optString("tunnelProto"),
+                natType = o.optString("natType"),
+                version = o.optString("version"),
+                lossRate = o.optString("lossRate"),
+                rxBytes = o.optString("rxBytes"),
+                txBytes = o.optString("txBytes"),
+            )
+        }.filterNotNull()
+    }
+
+    override suspend fun getEasyTierRoutes(): List<EasyTierRouteInfo> {
+        if (!useLocalTunnel()) return emptyList()
+        val raw = hostEasyTierMessage { easyTierRoutes() }
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.optJSONObject(i) ?: return@List null
+            EasyTierRouteInfo(
+                ipv4 = o.optString("ipv4", "-").ifBlank { "-" },
+                hostname = o.optString("hostname", "-").ifBlank { "-" },
+                proxyCidrs = o.optString("proxyCidrs"),
+                nextHop = o.optString("nextHop", "-").ifBlank { "-" },
+            )
+        }.filterNotNull()
+    }
 
     override suspend fun getLogs(target: String, lines: Int): String = CommonStore.getLogs(target, lines)
     override suspend fun clearLogs(target: String): ShellResult =
@@ -161,25 +280,119 @@ class IosBackend : NetBoxBackend {
         if (useLocalTunnel()) {
             return withContext(Dispatchers.Default) {
                 val api = host ?: return@withContext ShellResult(1, "", "iOS 宿主未初始化")
+                val mihomoSettings = loadMihomoSettings()
+                val etSettings = loadEasyTierSettings()
                 when (action) {
                     "start" -> {
                         val yaml = activeConfigYaml().getOrElse {
                             return@withContext ShellResult(1, "", it.message ?: "读取配置失败")
                         }
-                        val err = runCatching { api.startTunnel(yaml) }
-                            .getOrElse { it.message ?: "启动隧道失败" }
+                        val manifest = IosEasyTier.readManifest()
+                        val wasUp = isTunnelUp()
+                        val wasEasyTierOnly = manifest?.mode == IosEasyTier.MODE_EASYTIER_ONLY
+                        if (manifest != null && manifest.instanceNames.isNotEmpty()) {
+                            val build = IosEasyTier.build(manifest.instanceNames.toSet(), etSettings.lowPower)
+                            if (build.instances.isNotEmpty()) {
+                                IosEasyTier.writeManifest(
+                                    build,
+                                    IosEasyTier.MODE_MIHOMO,
+                                    mihomoSettings.magicDnsLink,
+                                    mihomoSettings.magicDnsSuffix,
+                                    manifest.cidrs,
+                                )
+                            } else {
+                                IosEasyTier.clearManifest()
+                            }
+                        } else {
+                            IosEasyTier.clearManifest()
+                        }
+                        val err = if (wasUp && wasEasyTierOnly) {
+                            // Switching from EasyTier-only tunnel to Mihomo mode needs a full restart
+                            // because the utun routes/DNS differ.
+                            val stopErr = stopTunnelAndWait()
+                            if (stopErr.isNotBlank()) {
+                                stopErr
+                            } else {
+                                runCatching { api.startTunnel(yaml) }
+                                    .getOrElse { it.message ?: "启动隧道失败" }
+                            }
+                        } else if (wasUp) {
+                            runCatching { api.reloadTunnel(yaml) }
+                                .getOrElse { it.message ?: "重载配置失败" }
+                        } else {
+                            runCatching { api.startTunnel(yaml) }
+                                .getOrElse { it.message ?: "启动隧道失败" }
+                        }
                         if (err.isBlank()) ShellResult(0, "Mihomo 隧道已启动", "")
                         else ShellResult(1, "", err)
                     }
                     "stop" -> {
-                        val err = runCatching { api.stopTunnel() }
-                            .getOrElse { it.message ?: "停止隧道失败" }
-                        if (err.isBlank()) ShellResult(0, "Mihomo 隧道已停止", "")
-                        else ShellResult(1, "", err)
+                        val manifest = IosEasyTier.readManifest()
+                        if (manifest != null && manifest.instanceNames.isNotEmpty()) {
+                            // Keep EasyTier online: switch the same tunnel to EasyTier-only mode.
+                            val build = IosEasyTier.build(manifest.instanceNames.toSet(), etSettings.lowPower)
+                            if (build.instances.isNotEmpty()) {
+                                IosEasyTier.writeManifest(
+                                    build,
+                                    IosEasyTier.MODE_EASYTIER_ONLY,
+                                    mihomoSettings.magicDnsLink,
+                                    mihomoSettings.magicDnsSuffix,
+                                    manifest.cidrs,
+                                )
+                                val stopErr = stopTunnelAndWait()
+                                if (stopErr.isNotBlank()) {
+                                    return@withContext ShellResult(1, "", stopErr)
+                                }
+                                val startErr = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
+                                    .getOrElse { it.message ?: "启动 EasyTier 隧道失败" }
+                                if (startErr.isBlank()) {
+                                    ShellResult(0, "Mihomo 已停止，EasyTier 独立组网保持运行", "")
+                                } else {
+                                    ShellResult(1, "", startErr)
+                                }
+                            } else {
+                                IosEasyTier.clearManifest()
+                                val err = runCatching { api.stopTunnel() }
+                                    .getOrElse { it.message ?: "停止隧道失败" }
+                                if (err.isBlank()) ShellResult(0, "Mihomo 隧道已停止", "")
+                                else ShellResult(1, "", err)
+                            }
+                        } else {
+                            IosEasyTier.clearManifest()
+                            val err = runCatching { api.stopTunnel() }
+                                .getOrElse { it.message ?: "停止隧道失败" }
+                            if (err.isBlank()) ShellResult(0, "Mihomo 隧道已停止", "")
+                            else ShellResult(1, "", err)
+                        }
                     }
                     "reload", "restart" -> {
-                        val yaml = activeConfigYaml().getOrElse {
-                            return@withContext ShellResult(1, "", it.message ?: "读取配置失败")
+                        val manifest = IosEasyTier.readManifest()
+                        val mode = manifest?.mode ?: IosEasyTier.MODE_MIHOMO
+                        var yaml: String
+                        if (manifest != null && manifest.instanceNames.isNotEmpty()) {
+                            val build = IosEasyTier.build(manifest.instanceNames.toSet(), etSettings.lowPower)
+                            if (build.instances.isNotEmpty()) {
+                                IosEasyTier.writeManifest(
+                                    build,
+                                    mode,
+                                    mihomoSettings.magicDnsLink,
+                                    mihomoSettings.magicDnsSuffix,
+                                    manifest.cidrs,
+                                )
+                            } else {
+                                IosEasyTier.clearManifest()
+                            }
+                            yaml = if (mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                                IosEasyTier.MINIMAL_MIHOMO_YAML
+                            } else {
+                                activeConfigYaml().getOrElse {
+                                    return@withContext ShellResult(1, "", it.message ?: "读取配置失败")
+                                }
+                            }
+                        } else {
+                            yaml = activeConfigYaml().getOrElse {
+                                return@withContext ShellResult(1, "", it.message ?: "读取配置失败")
+                            }
                         }
                         val err = runCatching { api.reloadTunnel(yaml) }
                             .getOrElse { it.message ?: "重载配置失败" }
@@ -206,10 +419,182 @@ class IosBackend : NetBoxBackend {
         }.also { c.close() }
     }
 
-    override suspend fun easytierAction(action: String, name: String?): ShellResult =
-        ShellResult(1, "", "iOS 端暂不包含 EasyTier 本地内核")
-    override suspend fun syncEasyTierRoutes(): ShellResult =
-        ShellResult(1, "", "iOS 端不支持本地路由表操作")
+    override suspend fun easytierAction(action: String, name: String?): ShellResult {
+        if (!useLocalTunnel()) return ShellResult(1, "", "iOS 远程控制器模式下无法使用 EasyTier")
+        val api = host ?: return ShellResult(1, "", "iOS 宿主未初始化")
+        return withContext(Dispatchers.Default) {
+            val settings = loadEasyTierSettings()
+            val mihomoSettings = loadMihomoSettings()
+            val allNames = IosEasyTier.enabledNetworks().map { it.first }
+            val current = IosEasyTier.readManifest()
+            val currentNames = current?.instanceNames.orEmpty().filter { allNames.contains(it) }
+            when (action) {
+                "start", "restart" -> {
+                    if (settings.passiveMode) {
+                        return@withContext ShellResult(1, "", "iOS 暂不支持 EasyTier 被动模式（config-server）")
+                    }
+                    val targetNames: List<String> = if (name.isNullOrBlank()) {
+                        allNames
+                    } else {
+                        val base = if (action == "start") currentNames else currentNames
+                        (base + name).filter { allNames.contains(it) }.distinct()
+                    }
+                    if (targetNames.isEmpty()) {
+                        val msg = if (name.isNullOrBlank()) "暂无已启用的 EasyTier 网络配置" else "EasyTier 网络配置不存在: $name"
+                        return@withContext ShellResult(1, "", msg)
+                    }
+                    startEasyTierRuntime(api, targetNames, settings, mihomoSettings, current)
+                }
+                "stop" -> {
+                    val remaining = if (name.isNullOrBlank()) emptyList() else currentNames.filter { it != name }
+                    if (remaining.isEmpty()) {
+                        if (current == null || current.instanceNames.isEmpty()) {
+                            IosEasyTier.clearManifest()
+                            if (current?.mode == IosEasyTier.MODE_EASYTIER_ONLY && isTunnelUp()) {
+                                val err = stopTunnelAndWait()
+                                return@withContext ShellResult(if (err.isBlank()) 0 else 1, "已停止所有 EasyTier 网络", err)
+                            }
+                            return@withContext ShellResult(0, "已停止所有 EasyTier 网络", "")
+                        }
+                        if (current.mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                            val err = stopTunnelAndWait()
+                            IosEasyTier.clearManifest()
+                            return@withContext ShellResult(if (err.isBlank()) 0 else 1, "已停止所有 EasyTier 网络", err)
+                        }
+                        IosEasyTier.clearManifest()
+                        if (isTunnelUp()) {
+                            val yaml = activeConfigYaml().getOrElse { IosEasyTier.MINIMAL_MIHOMO_YAML }
+                            val err = runCatching { api.reloadTunnel(yaml) }.getOrElse { it.message ?: "重载配置失败" }
+                            return@withContext ShellResult(if (err.isBlank()) 0 else 1, "已停止所有 EasyTier 网络", err)
+                        }
+                        return@withContext ShellResult(0, "已停止所有 EasyTier 网络", "")
+                    }
+                    val build = IosEasyTier.build(remaining.toSet(), settings.lowPower)
+                    val mode = current?.mode ?: IosEasyTier.MODE_MIHOMO
+                    if (build.instances.isEmpty()) {
+                        IosEasyTier.clearManifest()
+                    } else {
+                        IosEasyTier.writeManifest(
+                            build,
+                            mode,
+                            mihomoSettings.magicDnsLink,
+                            mihomoSettings.magicDnsSuffix,
+                            current?.cidrs.orEmpty(),
+                        )
+                    }
+                    if (isTunnelUp()) {
+                        if (mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                            val stopErr = stopTunnelAndWait()
+                            if (stopErr.isNotBlank()) {
+                                return@withContext ShellResult(1, "", stopErr)
+                            }
+                            val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
+                                .getOrElse { it.message ?: "重启 EasyTier 隧道失败" }
+                            if (err.isBlank()) ShellResult(0, "已停止 $name", "")
+                            else ShellResult(1, "", err)
+                        } else {
+                            val yaml = activeConfigYaml().getOrElse { IosEasyTier.MINIMAL_MIHOMO_YAML }
+                            val err = runCatching { api.reloadTunnel(yaml) }.getOrElse { it.message ?: "重载配置失败" }
+                            ShellResult(if (err.isBlank()) 0 else 1, "已停止 $name", err)
+                        }
+                    } else {
+                        ShellResult(0, "已停止 $name", "")
+                    }
+                }
+                else -> ShellResult(1, "", "不支持的操作: $action")
+            }
+        }
+    }
+
+    private suspend fun startEasyTierRuntime(
+        api: IosHostApi,
+        names: List<String>,
+        settings: EasyTierSettings,
+        mihomoSettings: MihomoSettings,
+        current: IosEasyTier.Manifest?,
+    ): ShellResult {
+        val build = IosEasyTier.build(names.toSet(), settings.lowPower)
+        if (build.instances.isEmpty()) return ShellResult(1, "", "暂无已启用的 EasyTier 网络配置")
+        if (isTunnelUp()) {
+            val mode = if (current?.mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                IosEasyTier.MODE_EASYTIER_ONLY
+            } else {
+                IosEasyTier.MODE_MIHOMO
+            }
+            IosEasyTier.writeManifest(
+                build,
+                mode,
+                mihomoSettings.magicDnsLink,
+                mihomoSettings.magicDnsSuffix,
+                current?.cidrs.orEmpty(),
+            )
+            if (mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                // Included routes live in the tunnel settings, so a CIDR change requires a restart.
+                val stopErr = stopTunnelAndWait()
+                if (stopErr.isNotBlank()) return ShellResult(1, "", stopErr)
+                val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
+                    .getOrElse { it.message ?: "启动 EasyTier 隧道失败" }
+                return if (err.isBlank()) ShellResult(0, "EasyTier 已启动", "") else ShellResult(1, "", err)
+            }
+            val yaml = activeConfigYaml().getOrElse {
+                return ShellResult(1, "", it.message ?: "读取配置失败")
+            }
+            val err = runCatching { api.reloadTunnel(yaml) }.getOrElse { it.message ?: "重载配置失败" }
+            return if (err.isBlank()) ShellResult(0, "EasyTier 已启动", "") else ShellResult(1, "", err)
+        }
+        IosEasyTier.writeManifest(
+            build,
+            IosEasyTier.MODE_EASYTIER_ONLY,
+            mihomoSettings.magicDnsLink,
+            mihomoSettings.magicDnsSuffix,
+        )
+        val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
+            .getOrElse { it.message ?: "启动 EasyTier 隧道失败" }
+        return if (err.isBlank()) ShellResult(0, "EasyTier 独立组网已启动", "") else ShellResult(1, "", err)
+    }
+
+    override suspend fun syncEasyTierRoutes(): ShellResult {
+        if (!useLocalTunnel()) return ShellResult(1, "", "iOS 远程控制器模式下无法使用 EasyTier")
+        val api = host ?: return ShellResult(1, "", "iOS 宿主未初始化")
+        return withContext(Dispatchers.Default) {
+            val manifest = IosEasyTier.readManifest()
+            if (manifest == null || manifest.instanceNames.isEmpty()) {
+                return@withContext ShellResult(1, "", "EasyTier 未运行")
+            }
+            val settings = loadEasyTierSettings()
+            val mihomoSettings = loadMihomoSettings()
+            val build = IosEasyTier.build(manifest.instanceNames.toSet(), settings.lowPower)
+            if (build.instances.isEmpty()) return@withContext ShellResult(1, "", "EasyTier 未运行")
+            val live = parseStringArray(hostEasyTierMessage { easyTierCidrs() })
+            val merged = linkedSetOf<String>()
+            merged.addAll(build.cidrs)
+            merged.addAll(live)
+            val cidrList = merged.toList().sorted()
+            IosEasyTier.writeManifest(
+                build,
+                manifest.mode,
+                mihomoSettings.magicDnsLink,
+                mihomoSettings.magicDnsSuffix,
+                cidrList,
+            )
+            if (!isTunnelUp()) {
+                return@withContext ShellResult(0, "已更新 EasyTier 路由（${cidrList.size} 条）", "")
+            }
+            if (manifest.mode == IosEasyTier.MODE_EASYTIER_ONLY) {
+                val stopErr = stopTunnelAndWait()
+                if (stopErr.isNotBlank()) return@withContext ShellResult(1, "", stopErr)
+                val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
+                    .getOrElse { it.message ?: "重启隧道失败" }
+                if (err.isBlank()) ShellResult(0, "已同步 ${cidrList.size} 条 EasyTier 路由", "")
+                else ShellResult(1, "", err)
+            } else {
+                val yaml = activeConfigYaml().getOrElse { IosEasyTier.MINIMAL_MIHOMO_YAML }
+                val err = runCatching { api.reloadTunnel(yaml) }.getOrElse { it.message ?: "重载配置失败" }
+                if (err.isBlank()) ShellResult(0, "已同步 ${cidrList.size} 条 EasyTier 路由", "")
+                else ShellResult(1, "", err)
+            }
+        }
+    }
 
     override fun loadMihomoSettings(): MihomoSettings = MihomoSettings(
         bootAutoStart = NetworkPrefs.getBoolean("boot_auto_start", false),
@@ -334,9 +719,19 @@ class IosBackend : NetBoxBackend {
             else -> "(iOS 端尚未生成 Mihomo 运行配置)"
         }
     }.getOrDefault("(读取失败)")
-    override suspend fun readEasyTierRuntimeConfig(): String =
-        CommonStore.easyTierDir().listFiles().firstOrNull { it.name.endsWith(".toml") }?.readText()
-            ?: "(暂无 EasyTier 运行时配置)"
+    override suspend fun readEasyTierRuntimeConfig(): String = runCatching {
+        val files = CommonStore.runDir().listFiles()
+            .filter { it.isFile() && it.name.startsWith("easytier_") && it.name.endsWith(".toml") }
+            .sortedBy { it.name }
+        if (files.isEmpty()) {
+            "(暂无 EasyTier 运行时配置)"
+        } else {
+            files.joinToString("\n\n") { f ->
+                val name = f.name.removePrefix("easytier_").removeSuffix(".toml")
+                "# === EasyTier ($name, no_tun, local socks5) ===\n" + f.readText().trimEnd()
+            }
+        }
+    }.getOrDefault("(暂无 EasyTier 运行时配置)")
     override fun dashboardUrl(): String? = if (useLocalTunnel()) "http://$LOCAL_CONTROLLER/ui/" else null
 
     override suspend fun probeCoreCapabilities(): String = if (useLocalTunnel()) {

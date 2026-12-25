@@ -58,6 +58,7 @@
 
 ### 后续增强
 
-- [ ] iOS EasyTier 本地运行（当前搁置，需要 Rust 静态库/框架集成）。
+- [x] iOS EasyTier 本地运行（官方 easytier-ios 静态库，no_tun + SOCKS5 并入 Mihomo 规则）。
+- [ ] iOS EasyTier 真机验证与被动模式（config-server）支持。
 - [ ] 为 commonMain 的 Ktor 请求补齐真正的代理配置（当前 `useProxy` 主要影响 Android 本地后端）。
 - [ ] 根据真机反馈调整 iOS 安全区域与键盘避让。
