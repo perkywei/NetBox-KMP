@@ -9,6 +9,7 @@
 - 已移除：Root 功能、Root 模块、热点共享、TunHotspot、libsu、vpnhotspotd。
 
 > iOS 端需要 App Group（默认 `group.com.netbox.app`）在主 App 与 `NetBoxTunnel` 扩展之间共享配置、GEO、EasyTier 配置与日志。首次使用前需在 macOS 上构建 `MihomoCore.xcframework` 和 `EasyTierCore.xcframework`。
+> 特别注意本项目仅提供IPA文件（未签名版），本项目不提供签名服务，该IPA不支持直接安装。
 
 ## 工程结构
 
@@ -58,8 +59,6 @@ composeApp/build/outputs/apk/release/composeApp-release.apk
 ### iOS
 
 需要 macOS + Xcode 16+、JDK 17、Go 1.25+、Rust 1.95（rustup，`rust-toolchain.toml` 可自动安装）。
-
-特别注意本项目仅提供IPA文件（未签名版），本项目不提供签名服务，该IPA不支持直接安装。
 
 1. 构建原生内核框架（首次或升级内核后执行一次）：
 
