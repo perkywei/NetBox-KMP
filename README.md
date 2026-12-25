@@ -59,6 +59,8 @@ composeApp/build/outputs/apk/release/composeApp-release.apk
 
 需要 macOS + Xcode 16+、JDK 17、Go 1.25+、Rust 1.95（rustup，`rust-toolchain.toml` 可自动安装）。
 
+特别注意本项目仅提供IPA文件（未签名版），本项目不提供签名服务，该IPA不支持直接安装。
+
 1. 构建原生内核框架（首次或升级内核后执行一次）：
 
 ```bash
