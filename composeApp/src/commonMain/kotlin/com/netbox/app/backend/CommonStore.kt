@@ -224,7 +224,10 @@ object CommonStore {
     ): Result<String> = withContext(Dispatchers.Default) {
         runCatching {
             val resp = httpClient.get(url) {
-                header("User-Agent", "NetBox/2.0")
+                // Providers usually return Clash YAML only for Clash-like clients;
+                // otherwise they fall back to base64 share links.
+                header("User-Agent", "clash-verge/v2.0.0 NetBox")
+                header("Accept", "*/*")
             }
             if (resp.status != HttpStatusCode.OK) error("HTTP ${resp.status.value}")
             val body = resp.bodyAsText()
@@ -244,20 +247,39 @@ object CommonStore {
         val content = downloadText(cleanUrl, useProxy, proxyPort).getOrElse {
             return ImportResult(false, "下载失败: ${it.message ?: "未知错误"}")
         }
-        if (!looksLikeYaml(content)) return ImportResult(false, "下载内容不是有效的 YAML 配置")
+        val body = content.removePrefix("\uFEFF")
+        if (!looksLikeYaml(body)) return ImportResult(false, "订阅无法导入：${diagnoseNotYaml(body)}")
         val safe = ensureYamlExt(safeName(name))
-        saveProfileRaw(safe, content, cleanUrl, useProxy)
+        saveProfileRaw(safe, body, cleanUrl, useProxy)
         return ImportResult(true, "已导入配置: $safe")
     }
 
+    private val yamlTopLevelKey =
+        Regex("^(proxies|proxy-providers|proxy-groups|rules|rule-providers|sub-rules|mixed-port|port):", RegexOption.MULTILINE)
+
     fun looksLikeYaml(content: String): Boolean {
-        val head = content.lineSequence().take(40).joinToString("\n")
-        return head.contains(":", ignoreCase = true) &&
-            (head.contains("proxies", ignoreCase = true) ||
-                head.contains("proxy-groups", ignoreCase = true) ||
-                head.contains("port", ignoreCase = true) ||
-                head.contains("mixed-port", ignoreCase = true) ||
-                head.contains("rules", ignoreCase = true))
+        val clean = content.removePrefix("\uFEFF").trimStart()
+        if (clean.isEmpty() || clean.startsWith("<")) return false
+        val head = clean.lineSequence().take(400).joinToString("\n")
+        return yamlTopLevelKey.containsMatchIn(head)
+    }
+
+    private fun diagnoseNotYaml(content: String): String {
+        val clean = content.removePrefix("\uFEFF").trim()
+        val lower = clean.take(512).lowercase()
+        if (lower.startsWith("<!doctype") || lower.startsWith("<html") ||
+            lower.contains("<head") || lower.contains("<body")
+        ) {
+            return "订阅返回的是网页（HTML），链接可能已失效、需要登录，或当前网络无法访问该地址"
+        }
+        val compact = clean.filterNot { it.isWhitespace() }
+        val looksBase64 = compact.length >= 120 && compact.all {
+            it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' || it == '-' || it == '_'
+        }
+        if (looksBase64) {
+            return "订阅返回的是 base64 通用节点列表，不是 Clash YAML。请到机场后台复制 Clash/Mihomo 订阅链接，或确认该订阅支持 Clash 格式"
+        }
+        return "下载内容不是有效的 Clash YAML 配置（缺少 proxies / proxy-groups / rules 等字段）"
     }
 
     fun safeName(raw: String): String =

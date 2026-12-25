@@ -138,7 +138,7 @@ final class VPNManager: ObservableObject {
     /// Returns an empty string on success or a human-readable error message.
     func start(configYaml: String) -> String {
         guard let container = appGroupContainerURL() else {
-            return "无法访问 App Group 容器，请检查 App Group 配置（\(AppConstants.appGroupIdentifier)）"
+            return "无法访问 App Group 容器：\(appGroupDiagnostic())"
         }
         let homeDir = container.appendingPathComponent("mihomo", isDirectory: true)
         do {
@@ -184,7 +184,7 @@ final class VPNManager: ObservableObject {
     /// Updates config.yaml and asks the running extension to restart Mihomo with the new config.
     func reload(configYaml: String) -> String {
         guard let container = appGroupContainerURL() else {
-            return "无法访问 App Group 容器"
+            return "无法访问 App Group 容器：\(appGroupDiagnostic())"
         }
         let homeDir = container.appendingPathComponent("mihomo", isDirectory: true)
         do {
