@@ -1,6 +1,6 @@
 # NetBox KMP
 
-> 本项目基于 [Atomseek/NetBox](https://github.com/Atomseek/NetBox) 修改而来，在此向原项目作者及所有贡献者致谢。
+> 本项目基于 [Atomseek/NetBox](https://github.com/Atomseek/NetBox) 修改而来。
 
 基于 Kotlin Multiplatform + Compose Multiplatform 的 NetBox 跨平台工程。
 
