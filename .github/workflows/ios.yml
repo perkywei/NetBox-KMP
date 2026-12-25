@@ -86,7 +86,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="" \
-            STRIP_INSTALLED_PRODUCT=NO \
             DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
             archive 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
 
@@ -122,14 +121,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload symbols (dSYM + unstripped binary)
+      - name: Upload dSYM
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iosApp-symbols
-          path: |
-            ${{ runner.temp }}/NetBox.xcarchive/dSYMs/iosApp.app.dSYM
-            ${{ runner.temp }}/NetBox.xcarchive/Products/Applications/iosApp.app/iosApp
-            ${{ runner.temp }}/NetBox.xcarchive/Products/Applications/iosApp.app/PlugIns/NetBoxTunnel.appex/NetBoxTunnel
+          name: iosApp-dsym
+          path: ${{ runner.temp }}/NetBox.xcarchive/dSYMs/iosApp.app.dSYM
           if-no-files-found: warn
           retention-days: 7
