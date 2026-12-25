@@ -24,6 +24,7 @@
 		A1B2C3D4000000010000000F /* NetBoxTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002500000001 /* NetBoxTunnel.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A1B2C3D40000000100000010 /* EasyTierBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002600000001 /* EasyTierBridge.swift */; };
 		A1B2C3D40000000100000011 /* EasyTierCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002700000001 /* EasyTierCore.xcframework */; };
+		A1B2C3D40000000100000012 /* SystemConfigurationShim.c in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000002800000001 /* SystemConfigurationShim.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,6 +73,7 @@
 		A1B2C3D40000002500000001 /* NetBoxTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NetBoxTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D40000002600000001 /* EasyTierBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EasyTierBridge.swift; sourceTree = "<group>"; };
 		A1B2C3D40000002700000001 /* EasyTierCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = EasyTierCore.xcframework; path = Framework/EasyTierCore.xcframework; sourceTree = "<group>"; };
+		A1B2C3D40000002800000001 /* SystemConfigurationShim.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SystemConfigurationShim.c; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -152,6 +154,7 @@
 			children = (
 				A1B2C3D40000001800000001 /* PacketTunnelProvider.swift */,
 				A1B2C3D40000002600000001 /* EasyTierBridge.swift */,
+				A1B2C3D40000002800000001 /* SystemConfigurationShim.c */,
 				A1B2C3D40000001900000001 /* Info.plist */,
 				A1B2C3D40000001B00000001 /* PacketTunnel.entitlements */,
 			);
@@ -315,6 +318,7 @@
 				A1B2C3D40000000100000007 /* Constants.swift in Sources */,
 				A1B2C3D40000000100000008 /* PacketTunnelProvider.swift in Sources */,
 				A1B2C3D40000000100000010 /* EasyTierBridge.swift in Sources */,
+				A1B2C3D40000000100000012 /* SystemConfigurationShim.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
