@@ -84,6 +84,21 @@ open iosApp/iosApp.xcodeproj
 
 当前 iOS targets：`iosArm64`、`iosSimulatorArm64`。miuix 0.8.8 未提供 `iosX64`，因此不支持 Intel Mac 模拟器。
 
+### GitHub Actions 云端构建 iOS IPA
+
+仓库包含 `.github/workflows/ios.yml`，可在 GitHub 免费提供的 macOS runner 上自动完成：
+
+1. 安装 Go / Java 17，构建 `MihomoCore.xcframework`
+2. 调用 Gradle 构建 KMP framework 并执行 `xcodebuild archive`
+3. 将归档打包为未签名 IPA 并上传为 Actions artifact
+
+触发方式：
+
+- 在 GitHub 仓库的 **Actions → Build iOS IPA → Run workflow** 手动运行
+- 或本地执行 `gh workflow run ios.yml --ref main`
+
+构建完成后在对应 run 页面下载 `NetBox-unsigned-ipa` artifact。该 IPA **未签名**，需要自行使用 Apple 开发者证书、描述文件（含 `NEPacketTunnelProvider` 与 App Group 权限）重签后才能安装到真机。
+
 ## 能力说明
 
 | 能力 | Android | iOS |
