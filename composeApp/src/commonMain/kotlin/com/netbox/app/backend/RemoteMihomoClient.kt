@@ -1,8 +1,8 @@
 package com.netbox.app.backend
 
+import com.netbox.app.common.createPlatformHttpClient
 import com.netbox.app.common.json.JSONObject
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.put
@@ -11,13 +11,17 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 
-/** Lightweight Mihomo external-controller REST client (commonMain, Ktor CIO). */
+/** Lightweight Mihomo external-controller REST client (commonMain, platform HTTP engine). */
 class RemoteMihomoClient(
     private val baseUrl: String,
     private val secret: String = "",
 ) {
-    private val client = HttpClient(CIO) {
-        engine { requestTimeout = 5000 }
+    private val client = createPlatformHttpClient {
+        install(HttpTimeout) {
+            requestTimeoutMillis = 5000
+            connectTimeoutMillis = 3000
+            socketTimeoutMillis = 5000
+        }
     }
 
     val normalizedBase: String = normalizeBase(baseUrl)

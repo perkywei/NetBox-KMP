@@ -48,7 +48,6 @@ kotlin {
             implementation("dev.chrisbanes.haze:haze:1.7.2")
 
             implementation("io.ktor:ktor-client-core:3.4.5")
-            implementation("io.ktor:ktor-client-cio:3.4.5")
             implementation("com.squareup.okio:okio:3.16.4")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
@@ -56,6 +55,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation("io.ktor:ktor-client-cio:3.4.5")
             implementation("com.squareup.okhttp3:okhttp:4.12.0")
             implementation("androidx.core:core-ktx:1.15.0")
             implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
@@ -64,6 +64,10 @@ kotlin {
             if (hevAar.exists()) {
                 implementation(files(hevAar))
             }
+        }
+
+        iosMain.dependencies {
+            implementation("io.ktor:ktor-client-darwin:3.4.5")
         }
     }
 }

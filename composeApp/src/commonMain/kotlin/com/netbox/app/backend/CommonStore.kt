@@ -4,6 +4,7 @@ import com.netbox.app.common.AppFile
 import com.netbox.app.common.TimeFormat
 import com.netbox.app.common.json.JSONArray
 import com.netbox.app.common.json.JSONObject
+import com.netbox.app.common.createPlatformHttpClient
 import com.netbox.app.common.platformBridge
 import com.netbox.app.data.BackupFileInfo
 import com.netbox.app.data.BackupOptions
@@ -12,7 +13,7 @@ import com.netbox.app.data.ImportResult
 import com.netbox.app.data.ProfileItem
 import com.netbox.app.data.ProxyMode
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -25,10 +26,12 @@ import kotlinx.coroutines.withContext
  * All IO is pure Kotlin / Okio so it works identically on JVM and Kotlin/Native.
  */
 object CommonStore {
-    val httpClient: HttpClient = HttpClient(CIO) {
+    val httpClient: HttpClient = createPlatformHttpClient {
         followRedirects = true
-        engine {
-            requestTimeout = 60_000
+        install(HttpTimeout) {
+            requestTimeoutMillis = 60_000
+            connectTimeoutMillis = 15_000
+            socketTimeoutMillis = 60_000
         }
     }
 

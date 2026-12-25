@@ -16,8 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.netbox.app.common.createPlatformHttpClient
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -149,7 +150,13 @@ object AiConfigAgent {
         AiProviderPreset("Ollama", "http://127.0.0.1:11434/v1", "qwen2.5:7b", AiProtocol.OPENAI),
     )
 
-    private val baseClient = HttpClient(CIO) { engine { requestTimeout = 120_000 } }
+    private val baseClient = createPlatformHttpClient {
+        install(HttpTimeout) {
+            requestTimeoutMillis = 120_000
+            connectTimeoutMillis = 15_000
+            socketTimeoutMillis = 120_000
+        }
+    }
 
     private data class AiHttpRequest(
         val url: String,
