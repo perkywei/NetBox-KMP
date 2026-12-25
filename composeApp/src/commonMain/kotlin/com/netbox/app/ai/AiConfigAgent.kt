@@ -1052,7 +1052,7 @@ object AiConfigAgent {
                     rawMessages.put(
                         JSONObject()
                             .put("role", "assistant")
-                            .put("content", if (step.text.isBlank()) JSONObject.NULL else step.text)
+                            .put("content", if (step.text.isBlank()) null else step.text)
                             .put("tool_calls", tcJsonArr),
                     )
                     cappedCalls.forEach { tc ->

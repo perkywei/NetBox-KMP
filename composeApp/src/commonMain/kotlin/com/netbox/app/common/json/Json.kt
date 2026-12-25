@@ -103,8 +103,6 @@ class JSONObject(private val map: MutableMap<String, Any?> = LinkedHashMap()) {
     override fun toString(): String = pretty(toKJsonElement(), 0)
 
     companion object {
-        val NULL: Any? = null
-
         fun fromKJsonObject(obj: KJsonObject): JSONObject = JSONObject(
             obj.entries.associateTo(LinkedHashMap()) { (k, v) -> k to fromElement(v) },
         )

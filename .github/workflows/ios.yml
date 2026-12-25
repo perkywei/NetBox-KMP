@@ -48,6 +48,16 @@ jobs:
           go-version: '1.25.x'
           cache-dependency-path: iosApp/Go/mihomo-bridge/go.sum
 
+      - name: Cache Kotlin/Native and Gradle wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.konan
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-konan-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'composeApp/build.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-konan-
+
       - name: Fix script permissions
         run: |
           chmod +x gradlew scripts/ios/build-mihomo-core.sh
