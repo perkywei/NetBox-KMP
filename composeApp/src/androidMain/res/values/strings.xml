@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NetBox</string>
+    <string name="tile_mihomo_label">Mihomo</string>
+    <string name="tile_easytier_label">EasyTier</string>
+</resources>
