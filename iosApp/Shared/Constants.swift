@@ -1,10 +1,8 @@
 import Foundation
-import Security
 
 enum AppConstants {
-    /// Fallback App Group identifier; the real one is resolved from the signed
-    /// entitlements / embedded provisioning profile at runtime so that re-signed
-    /// builds with a different App Group still work.
+    /// Default App Group identifier; the actual one is resolved from the embedded
+    /// provisioning profile at runtime so re-signed builds with a custom App Group work.
     static let appGroupIdentifier = "group.com.netbox.app"
     /// Fallback for the PacketTunnel extension bundle identifier.
     static let tunnelBundleIdentifier = "com.netbox.app.tunnel"
@@ -16,19 +14,7 @@ enum AppConstants {
     static let geoFileNames = ["geoip.metadb", "geosite.dat", "geoip.dat", "country.mmdb"]
 }
 
-/// App Groups declared in the code signature of the running process (empty if stripped).
-func signedAppGroups() -> [String] {
-    var result: [String] = []
-    if let task = SecTaskCreateFromSelf(nil),
-       let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil),
-       let array = value as? NSArray {
-        result.append(contentsOf: array.compactMap { $0 as? String })
-    }
-    return result
-}
-
-/// App Groups listed in the embedded provisioning profile (used when the entitlement
-/// was stripped but the profile still permits a group, or to discover a custom group id).
+/// App Groups listed in the embedded provisioning profile.
 func profileAppGroups() -> [String] {
     guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
           let data = try? Data(contentsOf: url),
@@ -44,11 +30,9 @@ func profileAppGroups() -> [String] {
     return groups.compactMap { $0 as? String }
 }
 
-/// App Group identifiers to try, most specific first, ending with the built-in default.
+/// App Group identifiers to try, profile-declared first, ending with the built-in default.
 func candidateAppGroupIdentifiers() -> [String] {
-    var items: [String] = []
-    items.append(contentsOf: signedAppGroups())
-    items.append(contentsOf: profileAppGroups())
+    var items = profileAppGroups()
     items.append(AppConstants.appGroupIdentifier)
     var seen = Set<String>()
     return items.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -65,16 +49,9 @@ func appGroupContainerURL() -> URL? {
 
 /// Human-readable hint for diagnosing App Group failures after re-signing.
 func appGroupDiagnostic() -> String {
-    let signed = signedAppGroups()
     let profile = profileAppGroups()
-    if signed.isEmpty {
-        if !profile.isEmpty {
-            return "当前签名缺少 App Group 权限（entitlements 中没有 application-groups），描述文件允许的 App Group 为 \(profile.joined(separator: ", "))。请重签时保留 application-groups 权限"
-        }
-        return "当前签名没有 App Group 权限（entitlements 中没有 application-groups），描述文件也不包含 App Group。请使用开启了 App Groups 能力的开发者证书重新签名主 App 和 NetBoxTunnel 扩展"
-    }
     if profile.isEmpty {
-        return "签名中声明了 App Group（\(signed.joined(separator: ", "))），但包内未找到描述文件或描述文件没有 App Group，请用包含该 App Group 的描述文件重签"
+        return "当前安装包缺少描述文件，或描述文件未授权任何 App Group。本地隧道需要开启 App Groups（\(AppConstants.appGroupIdentifier)）和 Network Extensions 能力的开发者证书，并同时重签主 App 与 NetBoxTunnel 扩展"
     }
-    return "签名声明的 App Group 为 \(signed.joined(separator: ", "))，描述文件允许的 App Group 为 \(profile.joined(separator: ", "))，无法打开共享容器；请确认该 App Group 已在开发者账号注册并同时配置到主 App 与扩展的 App ID"
+    return "描述文件允许的 App Group 为 \(profile.joined(separator: ", "))，但无法打开共享容器：请确认重签时保留了 application-groups 权限，且该 App Group 已在开发者账号注册并同时启用在这两个 App ID 上"
 }
