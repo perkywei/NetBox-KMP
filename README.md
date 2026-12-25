@@ -101,7 +101,19 @@ open iosApp/iosApp.xcodeproj
 - 在 GitHub 仓库的 **Actions → Build iOS IPA → Run workflow** 手动运行
 - 或本地执行 `gh workflow run ios.yml --ref main`
 
-构建完成后在对应 run 页面下载 `NetBox-unsigned-ipa` artifact。该 IPA **未签名**，需要自行使用 Apple 开发者证书、描述文件（含 `NEPacketTunnelProvider` 与 App Group 权限）重签后才能安装到真机。
+构建完成后在对应 run 页面下载 `NetBox-unsigned-ipa` artifact。该 IPA **未签名**，需要自行使用 Apple 开发者证书、描述文件重签后才能安装到真机，签名要求见下一节。
+
+## iOS 签名要求
+
+NetBox iOS 是代理 / 组网类应用，重签或配置签名时，**主 App 和 `NetBoxTunnel` 扩展都必须具备以下权限**，否则无法启动本地 VPN 隧道（可能表现为「无法访问 App Group 容器」或启动隧道失败）：
+
+- **Network Extension**（`com.apple.developer.networking.networkextension`，值需包含 `packet-tunnel-provider`）
+- **App Group**（默认 `group.com.netbox.app`，也可以是自定义 group，但主 App 与扩展必须使用同一个）
+
+购买签名证书或描述文件前请确认：
+
+- 很多便宜的「基础版 P12」只开通了普通 App 权限，**不包含 Network Extension**，签完也开不了 VPN 隧道。购买前一定要确认包含 **Network Extension（packet-tunnel-provider）** 与 **App Group**，或使用**个人开发者定制证书**（付费 Apple Developer 账号）。
+- **7 天免费签名（免费 Apple ID）无法使用**：免费签名不提供 Network Extension 与 App Group 能力，无法创建本地 TUN 隧道。
 
 ## 能力说明
 
