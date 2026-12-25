@@ -280,23 +280,12 @@ final class VPNManager: ObservableObject {
     }
 
     private func startTunnelSync(_ session: NETunnelProviderSession) -> String {
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: Error?
-        session.startTunnel(options: nil) { error in
-            result = error
-            semaphore.signal()
-        }
-        if semaphore.wait(timeout: .now() + 20) == .timedOut {
-            let current = session.status
-            if current == .connecting || current == .connected {
-                return ""
-            }
-            return "启动隧道超时"
-        }
-        if let error = result {
+        do {
+            try session.startTunnel()
+            return ""
+        } catch {
             return "启动隧道失败: \(error.localizedDescription)"
         }
-        return ""
     }
 
     // MARK: - Shared resources

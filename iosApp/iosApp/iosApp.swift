@@ -3,6 +3,11 @@ import UIKit
 import ComposeApp
 
 final class IosPlatformBridgeImpl: NSObject, IosHostApi {
+    // UIDocumentPickerViewController.delegate is weak; keep the delegate objects alive.
+    private var filePickerDelegate: FilePickerDelegate?
+    private var backupPickerDelegate: BackupPickerDelegate?
+    private var directoryPickerDelegate: DirectoryPickerDelegate?
+
     func appVersion() -> String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
     }
@@ -19,7 +24,7 @@ final class IosPlatformBridgeImpl: NSObject, IosHostApi {
         }
     }
 
-    func copyToClipboard(text: String) {
+    func doCopyToClipboard(text: String) {
         UIPasteboard.general.string = text
     }
 
@@ -39,28 +44,34 @@ final class IosPlatformBridgeImpl: NSObject, IosHostApi {
     }
 
     func pickTextFile(onPicked: @escaping (String, String) -> Void) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            let delegate = FilePickerDelegate(onPicked: onPicked)
+            self?.filePickerDelegate = delegate
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.text, .plainText, .json], asCopy: true)
             picker.allowsMultipleSelection = false
-            picker.delegate = FilePickerDelegate(onPicked: onPicked)
+            picker.delegate = delegate
             Self.topViewController()?.present(picker, animated: true)
         }
     }
 
     func pickBackupFiles(onPicked: @escaping ([PickedFile]) -> Void) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            let delegate = BackupPickerDelegate(onPicked: onPicked)
+            self?.backupPickerDelegate = delegate
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .data], asCopy: true)
             picker.allowsMultipleSelection = false
-            picker.delegate = BackupPickerDelegate(onPicked: onPicked)
+            picker.delegate = delegate
             Self.topViewController()?.present(picker, animated: true)
         }
     }
 
     func pickBackupDirectory(onPicked: @escaping (String) -> Void) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            let delegate = DirectoryPickerDelegate(onPicked: onPicked)
+            self?.directoryPickerDelegate = delegate
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
             picker.allowsMultipleSelection = false
-            picker.delegate = DirectoryPickerDelegate(onPicked: onPicked)
+            picker.delegate = delegate
             Self.topViewController()?.present(picker, animated: true)
         }
     }
