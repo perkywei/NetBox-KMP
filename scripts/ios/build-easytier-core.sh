@@ -27,8 +27,19 @@ done
 
 if [[ ! -d "$SRC_DIR/.git" ]]; then
   mkdir -p "$(dirname "$SRC_DIR")"
-  echo "==> cloning EasyTier $EASYTIER_TAG"
-  git clone --depth 1 --branch "$EASYTIER_TAG" https://github.com/EasyTier/EasyTier.git "$SRC_DIR"
+  # A CI cache may restore only the cargo target directory, leaving $SRC_DIR
+  # without .git. Clone into a temp dir and merge so the cached target survives.
+  if [[ -d "$SRC_DIR" && -n "$(ls -A "$SRC_DIR" 2>/dev/null)" ]]; then
+    echo "==> cloning EasyTier $EASYTIER_TAG (preserving cached target dir)"
+    TMP_CLONE="${SRC_DIR}.clone.$$"
+    rm -rf "$TMP_CLONE"
+    git clone --depth 1 --branch "$EASYTIER_TAG" https://github.com/EasyTier/EasyTier.git "$TMP_CLONE"
+    cp -R "$TMP_CLONE"/. "$SRC_DIR"/
+    rm -rf "$TMP_CLONE"
+  else
+    echo "==> cloning EasyTier $EASYTIER_TAG"
+    git clone --depth 1 --branch "$EASYTIER_TAG" https://github.com/EasyTier/EasyTier.git "$SRC_DIR"
+  fi
 else
   echo "==> reusing EasyTier source at $SRC_DIR"
 fi
