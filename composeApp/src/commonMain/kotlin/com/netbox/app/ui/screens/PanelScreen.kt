@@ -142,6 +142,16 @@ fun PanelScreen(
         }
     }
 
+    LaunchedEffect(selectedTab, easyTierStatus.running) {
+        if (selectedTab == 1) {
+            loadEtDetails(silent = false)
+            while (isActive && selectedTab == 1 && easyTierStatus.running) {
+                delay(3000)
+                loadEtDetails(silent = true)
+            }
+        }
+    }
+
     val panelUrl = remember(mihomoStatus.controller, mihomoStatus.secret) {
         val base = "http://${mihomoStatus.controller}/ui/?hostname=${mihomoStatus.host}&port=${mihomoStatus.port}&http=true"
         if (mihomoStatus.secret.isNotBlank()) "$base&secret=${mihomoStatus.secret}" else base
