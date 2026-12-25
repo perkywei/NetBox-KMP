@@ -110,7 +110,12 @@ fun NetBoxApp() {
 
         suspend fun refreshStatusSilently() {
             mihomoStatus = backend.getMihomoStatus()
-            easyTierStatus = backend.getEasyTierStatus()
+            val et = backend.getEasyTierStatus()
+            easyTierStatus = et
+            // Keep the per-network switch in the Config tab in sync with the tunnel
+            // (starting a tunnel is asynchronous, so the immediate post-action refresh
+            // still reports "not running").
+            easyTierNetworks = backend.listEasyTierNetworks(et.activeNetworks)
         }
 
         fun mihomoAction(action: String) {
@@ -161,7 +166,7 @@ fun NetBoxApp() {
             onDispose { dispose() }
         }
         LaunchedEffect(currentTab, panelTab, showLogs, showAppSettings, showAiPreview, editingProfile, editingEtNet, viewingRuntimeKind) {
-            val shouldPoll = currentTab == 0 || (currentTab == 1 && panelTab != 0)
+            val shouldPoll = currentTab == 0 || currentTab == 2 || (currentTab == 1 && panelTab != 0)
             if (shouldPoll && !showLogs && !showAppSettings && !showAiPreview && editingProfile == null && editingEtNet == null && viewingRuntimeKind == null) {
                 while (isActive) {
                     delay(3000)

@@ -157,6 +157,43 @@ class IosBackend : NetBoxBackend {
         return o.optBoolean("connected", false) || o.optString("status", "") == "connected"
     }
 
+    /**
+     * Waits for the freshly started tunnel to report "connected". The extension reports
+     * errors asynchronously, so without this check a failed EasyTier start would look
+     * like a success and the switch in the UI would silently fall back to off.
+     * Returns "" when connected, otherwise a user-facing error.
+     */
+    private fun lastTunnelStartError(): String = runCatching {
+        val f = AppFile(CommonStore.runDir(), "easytier_start_error.txt")
+        if (f.exists()) f.readText().trim() else ""
+    }.getOrDefault("")
+
+    private fun easyTierStartFailed(): String {
+        val detail = lastTunnelStartError()
+        return if (detail.isNotBlank()) {
+            "EasyTier 隧道启动失败: $detail"
+        } else {
+            "EasyTier 隧道启动失败：请确认已在系统弹窗允许 VPN 配置，并到「日志 → EasyTier / Mihomo」查看原因"
+        }
+    }
+
+    private suspend fun awaitTunnelConnected(timeoutMs: Long = 6000L): String {
+        val startedAt = platformBridge().currentTimeMillis()
+        var sawConnecting = false
+        while (platformBridge().currentTimeMillis() - startedAt < timeoutMs) {
+            val o = tunnelState()
+            val st = o?.optString("status", "disconnected") ?: "disconnected"
+            if (o?.optBoolean("connected", false) == true || st == "connected") return ""
+            if (st == "connecting" || st == "reasserting") {
+                sawConnecting = true
+            } else if (sawConnecting && (st == "disconnected" || st == "invalid")) {
+                return easyTierStartFailed()
+            }
+            delay(200)
+        }
+        return if (isTunnelUp()) "" else easyTierStartFailed()
+    }
+
     private suspend fun stopTunnelAndWait(): String {
         val api = host ?: return "iOS 宿主未初始化"
         val err = runCatching { api.stopTunnel() }.getOrElse { it.message ?: "停止隧道失败" }
@@ -534,7 +571,9 @@ class IosBackend : NetBoxBackend {
                 if (stopErr.isNotBlank()) return ShellResult(1, "", stopErr)
                 val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
                     .getOrElse { it.message ?: "启动 EasyTier 隧道失败" }
-                return if (err.isBlank()) ShellResult(0, "EasyTier 已启动", "") else ShellResult(1, "", err)
+                if (err.isNotBlank()) return ShellResult(1, "", err)
+                val upErr = awaitTunnelConnected()
+                return if (upErr.isBlank()) ShellResult(0, "EasyTier 已启动", "") else ShellResult(1, "", upErr)
             }
             val yaml = activeConfigYaml().getOrElse {
                 return ShellResult(1, "", it.message ?: "读取配置失败")
@@ -550,7 +589,9 @@ class IosBackend : NetBoxBackend {
         )
         val err = runCatching { api.startTunnel(IosEasyTier.MINIMAL_MIHOMO_YAML) }
             .getOrElse { it.message ?: "启动 EasyTier 隧道失败" }
-        return if (err.isBlank()) ShellResult(0, "EasyTier 独立组网已启动", "") else ShellResult(1, "", err)
+        if (err.isNotBlank()) return ShellResult(1, "", err)
+        val upErr = awaitTunnelConnected()
+        return if (upErr.isBlank()) ShellResult(0, "EasyTier 独立组网已启动", "") else ShellResult(1, "", upErr)
     }
 
     override suspend fun syncEasyTierRoutes(): ShellResult {
@@ -616,7 +657,9 @@ class IosBackend : NetBoxBackend {
     }
     override fun loadEasyTierSettings(): EasyTierSettings = EasyTierSettings(
         autoStart = NetworkPrefs.getBoolean("et_auto_start", false),
-        passiveMode = NetworkPrefs.getBoolean("et_passive_mode", false),
+        // The passive/config-server mode switch is hidden on iOS, so ignore any stale value
+        // (e.g. restored from an Android backup) instead of failing every EasyTier start.
+        passiveMode = false,
         configServer = NetworkPrefs.getString("et_config_server"),
         lowPower = NetworkPrefs.getBoolean("et_low_power", true),
     )

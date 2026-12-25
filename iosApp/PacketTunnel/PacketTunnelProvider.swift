@@ -17,6 +17,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         containerURL?.appendingPathComponent("netbox/logs/mihomo.log")
     }
 
+    /// Persists the last tunnel/EasyTier startup error so the app can show it instead of
+    /// silently falling back to "not connected". Cleared on every successful start.
+    private func writeStartError(_ message: String) {
+        guard let container = containerURL else { return }
+        let dir = container.appendingPathComponent("netbox/run", isDirectory: true)
+        let url = dir.appendingPathComponent("easytier_start_error.txt")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = message.data(using: .utf8) {
+            try? data.write(to: url)
+        }
+    }
+
     // MARK: - Logging
 
     private func log(_ message: String) {
@@ -48,9 +60,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         do {
             try FileManager.default.createDirectory(at: homeDir, withIntermediateDirectories: true)
         } catch {
+            writeStartError("创建共享目录失败: \(error.localizedDescription)")
             completionHandler(error)
             return
         }
+
+        writeStartError("")
 
         if let logURL = logFileURL {
             try? FileManager.default.createDirectory(
@@ -73,6 +88,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let configPath = homeDir.appendingPathComponent("config.yaml").path
         guard FileManager.default.fileExists(atPath: configPath) else {
             log("config.yaml not found at \(configPath)")
+            writeStartError("找不到 config.yaml（请先在 App 中添加 EasyTier 网络或 Mihomo 配置）")
             completionHandler(PacketTunnelError.configNotFound)
             return
         }
@@ -83,11 +99,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self = self else { return }
             if let error = error {
                 self.log("setTunnelNetworkSettings failed: \(error.localizedDescription)")
+                self.writeStartError("设置 TUN 失败: \(error.localizedDescription)")
                 completionHandler(error)
                 return
             }
             guard let fd = self.findTunnelFileDescriptor() else {
                 self.log("utun file descriptor not found")
+                self.writeStartError("未找到 utun 文件描述符")
                 completionHandler(PacketTunnelError.tunnelFDNotFound)
                 return
             }
@@ -98,6 +116,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             BridgeSetTUNFd(fd, &fdErr)
             if let fdErr = fdErr {
                 self.log("BridgeSetTUNFd failed: \(fdErr.localizedDescription)")
+                self.writeStartError("设置 TUN fd 失败: \(fdErr.localizedDescription)")
                 completionHandler(fdErr)
                 return
             }
@@ -112,7 +131,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                let manifest = manifest,
                !manifest.instances.isEmpty,
                EasyTierRuntime.shared.runningNames().isEmpty {
-                self.log("EasyTier-only mode failed to start any instance")
+                let detail = etErr.isEmpty ? "EasyTier 实例未运行" : etErr
+                self.log("EasyTier-only mode failed to start any instance: \(detail)")
+                self.writeStartError("EasyTier 启动失败: \(detail)")
                 completionHandler(PacketTunnelError.easyTierFailed(etErr))
                 return
             }
@@ -121,10 +142,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             BridgeStartWithExternalController(AppConstants.externalControllerAddr, "", &startErr)
             if let startErr = startErr {
                 self.log("BridgeStartWithExternalController failed: \(startErr.localizedDescription)")
+                self.writeStartError("Mihomo 启动失败: \(startErr.localizedDescription)")
                 completionHandler(startErr)
                 return
             }
 
+            self.writeStartError("")
             self.proxyStarted = true
             self.log("Mihomo started, version=\(BridgeVersion() ?? "unknown")")
             self.startMemoryManagement()
