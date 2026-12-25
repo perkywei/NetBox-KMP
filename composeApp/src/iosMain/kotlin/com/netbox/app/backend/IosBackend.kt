@@ -466,6 +466,7 @@ class IosBackend : NetBoxBackend {
             val current = IosEasyTier.readManifest()
             val currentNames = current?.instanceNames.orEmpty().filter { allNames.contains(it) }
             when (action) {
+                "sync-routes" -> syncEasyTierRoutes()
                 "start", "restart" -> {
                     if (settings.passiveMode) {
                         return@withContext ShellResult(1, "", "iOS 暂不支持 EasyTier 被动模式（config-server）")
