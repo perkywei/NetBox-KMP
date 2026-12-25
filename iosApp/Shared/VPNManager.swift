@@ -23,6 +23,23 @@ final class VPNManager: ObservableObject {
 
     var isConnected: Bool { (manager?.connection.status ?? status) == .connected }
 
+    /// Re-signing tools may rewrite the app's bundle identifiers (e.g. appending a team suffix).
+    /// Resolve the embedded extension's actual bundle id instead of hardcoding it.
+    private var resolvedTunnelBundleIdentifier: String {
+        if let pluginsURL = Bundle.main.builtInPlugInsURL,
+           let items = try? FileManager.default.contentsOfDirectory(
+               at: pluginsURL,
+               includingPropertiesForKeys: nil
+           ) {
+            for url in items where url.pathExtension == "appex" {
+                if let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier {
+                    return identifier
+                }
+            }
+        }
+        return AppConstants.tunnelBundleIdentifier
+    }
+
     // MARK: - Manager loading
 
     func loadManager(completion: (() -> Void)? = nil) {
@@ -44,9 +61,10 @@ final class VPNManager: ObservableObject {
     }
 
     private func selectManager(from managers: [NETunnelProviderManager]?) -> NETunnelProviderManager {
+        let expectedId = resolvedTunnelBundleIdentifier
         if let existing = managers?.first(where: {
             ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
-                == AppConstants.tunnelBundleIdentifier
+                == expectedId
         }) {
             return existing
         }
@@ -59,7 +77,7 @@ final class VPNManager: ObservableObject {
     private func createManager() -> NETunnelProviderManager {
         let manager = NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
-        proto.providerBundleIdentifier = AppConstants.tunnelBundleIdentifier
+        proto.providerBundleIdentifier = resolvedTunnelBundleIdentifier
         proto.serverAddress = "NetBox"
         proto.disconnectOnSleep = false
         manager.protocolConfiguration = proto
