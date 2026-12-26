@@ -54,7 +54,7 @@ class AndroidBackend : NetBoxBackend {
         val name = "netbox-${target}-${com.netbox.app.common.TimeFormat.format("yyyyMMdd-HHmmss", platformBridge().currentTimeMillis())}.log"
         val out = AppFile(platformBridge().defaultBackupDir(), name)
         out.writeText(content)
-        out.absolutePath
+        "已导出至 ${out.absolutePath}"
     }
 
     override suspend fun mihomoAction(action: String): ShellResult = AndroidLocalBackend.mihomoAction(ctx, action)

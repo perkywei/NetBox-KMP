@@ -244,7 +244,7 @@ fun LogsScreen(
                         onClick = {
                             scope.launch {
                                 val res = AppState.backend.exportLog(tabs[selectedTab].second, filteredText)
-                                exportFeedback = res.fold(onSuccess = { "已导出至 $it" }, onFailure = { "导出失败: ${it.message}" })
+                                exportFeedback = res.fold(onSuccess = { it }, onFailure = { "导出失败: ${it.message}" })
                             }
                         },
                         colors = ButtonDefaults.textButtonColorsPrimary(),

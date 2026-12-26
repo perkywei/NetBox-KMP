@@ -40,6 +40,8 @@ import kotlinx.coroutines.withContext
  */
 class IosBackend : NetBoxBackend {
     private val host: IosHostApi? get() = IosHostHooks.api
+    private var lastPeersReplyLog = ""
+    private var lastRoutesReplyLog = ""
 
     private fun useLocalTunnel(): Boolean = NetworkPrefs.isIosLocalTunnelEnabled() && host != null
 
@@ -251,9 +253,20 @@ class IosBackend : NetBoxBackend {
         )
     }
 
+    /** Records unexpected provider replies (timeouts, empty replies) in easytier.log for diagnosis. */
+    private fun noteProviderReply(tag: String, raw: String, last: String): String {
+        if (raw.trimStart().startsWith("[")) return raw
+        val brief = raw.trim().take(300).ifBlank { "(empty)" }
+        if (brief != last) {
+            CommonStore.appendLog("easytier", "[NetBox-RPC] $tag provider reply: $brief")
+        }
+        return brief
+    }
+
     override suspend fun getEasyTierPeers(): List<EasyTierPeerInfo> {
         if (!useLocalTunnel()) return emptyList()
         val raw = hostEasyTierMessage { easyTierPeers() }
+        lastPeersReplyLog = noteProviderReply("peers", raw, lastPeersReplyLog)
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         return List(arr.length()) { i ->
             val o = arr.optJSONObject(i) ?: return@List null
@@ -275,6 +288,7 @@ class IosBackend : NetBoxBackend {
     override suspend fun getEasyTierRoutes(): List<EasyTierRouteInfo> {
         if (!useLocalTunnel()) return emptyList()
         val raw = hostEasyTierMessage { easyTierRoutes() }
+        lastRoutesReplyLog = noteProviderReply("routes", raw, lastRoutesReplyLog)
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         return List(arr.length()) { i ->
             val o = arr.optJSONObject(i) ?: return@List null
@@ -294,7 +308,11 @@ class IosBackend : NetBoxBackend {
         val name = "netbox-${target}-${TimeFormat.format("yyyyMMdd-HHmmss", platformBridge().currentTimeMillis())}.log"
         val out = AppFile(platformBridge().defaultBackupDir(), name)
         out.writeText(content)
-        out.absolutePath
+        // iOS sandbox paths are not reachable for the user; present the share sheet so the
+        // file can be saved to Files / sent anywhere. The copy also stays in Documents/Backups,
+        // which is visible in Files when UIFileSharingEnabled is on.
+        platformBridge().shareFile(out, "text/plain")
+        "已导出 $name（请在分享面板选择「存储到文件」等位置；也可在「文件」App → NetBox → Backups 找回）"
     }
 
     private fun activeProfileForTunnel(): String {
@@ -741,7 +759,12 @@ class IosBackend : NetBoxBackend {
     }
 
     override fun listLocalBackups(): List<BackupFileInfo> = CommonStore.listLocalBackups()
-    override suspend fun exportBackup(options: BackupOptions): Result<String> = CommonStore.exportBackup(options)
+    override suspend fun exportBackup(options: BackupOptions): Result<String> =
+        CommonStore.exportBackup(options).map { path ->
+            val file = AppFile(path)
+            platformBridge().shareFile(file, "application/json")
+            "${file.name}（请在分享面板选择保存位置）"
+        }
     override suspend fun restoreBackup(bytes: ByteArray, fileName: String, mihomoRunning: Boolean, easyTierRunning: Boolean): ShellResult =
         CommonStore.restoreBackup(bytes).fold(
             onSuccess = {

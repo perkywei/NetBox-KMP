@@ -94,6 +94,9 @@ final class EasyTierRuntime {
     private var runningTomls: [String: String] = [:]
     private var primaryName: String?
 
+    private var logDirectory: URL?
+    private var lastRpcDebug = ""
+
     private init() {}
 
     func configureLogging(containerURL: URL?) {
@@ -101,7 +104,28 @@ final class EasyTierRuntime {
         queue.sync {
             let logDir = containerURL.appendingPathComponent("netbox/logs", isDirectory: true)
             try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+            logDirectory = logDir
             _ = logDir.path.withCString { et_configure_diagnostic_logging($0, 1) }
+        }
+    }
+
+    /// Appends a line to netbox/logs/easytier.log (visible in the app's Logs -> EasyTier tab).
+    /// Deduplicated against the previous message so the 3s panel polling does not spam the file.
+    private func debugLog(_ message: String) {
+        guard message != lastRpcDebug else { return }
+        lastRpcDebug = message
+        guard let dir = logDirectory else { return }
+        let url = dir.appendingPathComponent("easytier.log")
+        let line = "[NetBox-RPC] \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
         }
     }
 
@@ -175,21 +199,59 @@ final class EasyTierRuntime {
 
     // MARK: Peer / route queries (RPC against the primary instance)
 
+    /// Calls a management JSON RPC method. Returns the decoded object or an error string.
+    private func callRPC(service: String, method: String, instanceName: String) -> (dict: [String: Any]?, error: String) {
+        let payloadObj: [String: Any] = ["instance": ["instance_selector": ["name": instanceName]]]
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadObj),
+              let payload = String(data: payloadData, encoding: .utf8)
+        else { return (nil, "failed to encode payload") }
+        let response: String? = service.withCString { svc in
+            method.withCString { meth in
+                payload.withCString { body in
+                    etTakeString(et_call_json_rpc(svc, meth, body))
+                }
+            }
+        }
+        guard let text = response else {
+            return (nil, "native error: \(etLastErrorMessage())")
+        }
+        guard let data = text.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else {
+            return (nil, "unexpected response: \(String(text.prefix(200)))")
+        }
+        return (obj, "")
+    }
+
+    /// Builds the node list from ListRoute + ListPeer. Note: EasyTier v2.7.2's ListPeer
+    /// leaves `my_info` empty, so rows come from `routes` merged with `peer_infos`.
     func peersJSON() -> String {
         queue.sync {
-            guard let name = primaryName else { return "[]" }
-            let routeResp = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name)
-            let peerResp = callRPC(service: "api.instance.PeerManageRpcService", method: "ListPeer", instanceName: name)
-            var out: [[String: Any]] = []
+            guard let name = primaryName else {
+                debugLog("peers skipped: no primary EasyTier instance")
+                return "[]"
+            }
+            let routeCall = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name)
+            let peerCall = callRPC(service: "api.instance.PeerManageRpcService", method: "ListPeer", instanceName: name)
+            if !routeCall.error.isEmpty { debugLog("ListRoute(peers) failed: \(routeCall.error)") }
+            if !peerCall.error.isEmpty { debugLog("ListPeer failed: \(peerCall.error)") }
 
-            if let my = peerResp?["my_info"] as? [String: Any] {
+            let routes = (routeCall.dict?["routes"] as? [[String: Any]]) ?? []
+            let peerInfos = (peerCall.dict?["peer_infos"] as? [[String: Any]]) ?? []
+            let myInfo = peerCall.dict?["my_info"] as? [String: Any]
+
+            var out: [[String: Any]] = []
+            var seenPeerIds = Set<Int>()
+
+            if let my = myInfo {
                 let rawIp = (my["ipv4_addr"] as? String) ?? ""
-                let ip = rawIp.split(separator: "/").first.map(String.init) ?? ""
                 let host = (my["hostname"] as? String) ?? ""
                 let version = (my["version"] as? String) ?? ""
+                let myPeerId = (my["peer_id"] as? NSNumber)?.intValue ?? 0
+                if myPeerId > 0 { seenPeerIds.insert(myPeerId) }
                 out.append([
-                    "ipv4": ip.isEmpty ? "-" : ip,
-                    "hostname": host.isEmpty ? (ip.isEmpty ? "local" : ip) : host,
+                    "ipv4": rawIp.isEmpty ? "-" : rawIp,
+                    "hostname": host.isEmpty ? (rawIp.isEmpty ? "local" : rawIp) : host,
                     "cost": "Local",
                     "latMs": "-",
                     "tunnelProto": "",
@@ -201,29 +263,59 @@ final class EasyTierRuntime {
                 ])
             }
 
-            if let routes = routeResp?["routes"] as? [[String: Any]] {
-                for route in routes {
-                    let inet = parseIpv4Inet(route["ipv4_addr"])
-                    let ip = inet?.ip ?? ""
-                    let host = (route["hostname"] as? String) ?? ""
-                    let costNum = (route["cost"] as? NSNumber)?.intValue ?? 0
-                    let cost = costNum == 1 ? "p2p" : "relay(\(costNum))"
-                    let latency = (route["path_latency"] as? NSNumber)?.intValue ?? 0
-                    let latMs = latency > 0 ? String(format: "%.0f", Double(latency)) : "-"
-                    let version = (route["version"] as? String) ?? ""
-                    out.append([
-                        "ipv4": ip.isEmpty ? "-" : ip,
-                        "hostname": host.isEmpty ? (ip.isEmpty ? "overlay" : ip) : host,
-                        "cost": cost,
-                        "latMs": latMs,
-                        "tunnelProto": "",
-                        "natType": "",
-                        "version": version.isEmpty ? "unknown" : version,
-                        "lossRate": "",
-                        "rxBytes": "",
-                        "txBytes": "",
-                    ])
+            for route in routes {
+                let peerId = (route["peer_id"] as? NSNumber)?.intValue ?? 0
+                let ip: String
+                if let inet = parseIpv4Inet(route["ipv4_addr"]) {
+                    ip = inet.prefix.map { "\(inet.ip)/\($0)" } ?? inet.ip
+                } else {
+                    ip = ""
                 }
+                let host = (route["hostname"] as? String) ?? ""
+                let costNum = (route["cost"] as? NSNumber)?.intValue ?? 0
+                let cost = costNum == 1 ? "p2p" : "relay(\(costNum))"
+                let latency = (route["path_latency"] as? NSNumber)?.intValue ?? 0
+                let latMs = latency > 0 ? String(format: "%.0f", Double(latency)) : "-"
+                let version = (route["version"] as? String) ?? ""
+                if peerId > 0 { seenPeerIds.insert(peerId) }
+                out.append([
+                    "ipv4": ip.isEmpty ? "-" : ip,
+                    "hostname": host.isEmpty ? (ip.isEmpty ? "overlay-\(peerId)" : ip) : host,
+                    "cost": cost,
+                    "latMs": latMs,
+                    "tunnelProto": "",
+                    "natType": "",
+                    "version": version.isEmpty ? "unknown" : version,
+                    "lossRate": "",
+                    "rxBytes": "",
+                    "txBytes": "",
+                ])
+            }
+
+            // Connected peers reported by ListPeer that have not showed up in the route table yet.
+            for info in peerInfos {
+                let peerId = (info["peer_id"] as? NSNumber)?.intValue ?? 0
+                if peerId > 0 && seenPeerIds.contains(peerId) { continue }
+                let direct = (info["directly_connected_conns"] as? [Any]) ?? []
+                let conns = (info["conns"] as? [Any]) ?? []
+                let cost = !direct.isEmpty ? "p2p" : (conns.isEmpty ? "peer" : "relay(\(conns.count))")
+                if peerId > 0 { seenPeerIds.insert(peerId) }
+                out.append([
+                    "ipv4": "-",
+                    "hostname": "peer-\(peerId)",
+                    "cost": cost,
+                    "latMs": "-",
+                    "tunnelProto": "",
+                    "natType": "",
+                    "version": "",
+                    "lossRate": "",
+                    "rxBytes": "",
+                    "txBytes": "",
+                ])
+            }
+
+            if out.isEmpty {
+                debugLog("peers empty: ListRoute err=[\(routeCall.error)] routes=\(routes.count); ListPeer err=[\(peerCall.error)] peer_infos=\(peerInfos.count) my_info=\(myInfo == nil ? "nil" : "present")")
             }
             return jsonString(out)
         }
@@ -231,16 +323,18 @@ final class EasyTierRuntime {
 
     func routesJSON() -> String {
         queue.sync {
-            guard let name = primaryName,
-                  let resp = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name),
-                  let routes = resp["routes"] as? [[String: Any]]
-            else { return "[]" }
+            guard let name = primaryName else { return "[]" }
+            let routeCall = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name)
+            if !routeCall.error.isEmpty {
+                debugLog("ListRoute(routes) failed: \(routeCall.error)")
+                return "[]"
+            }
+            guard let routes = routeCall.dict?["routes"] as? [[String: Any]] else { return "[]" }
 
             var namesById: [Int: String] = [:]
             for route in routes {
                 let peerId = (route["peer_id"] as? NSNumber)?.intValue ?? 0
-                let inet = parseIpv4Inet(route["ipv4_addr"])
-                let ip = inet?.ip ?? ""
+                let ip = parseIpv4Inet(route["ipv4_addr"])?.ip ?? ""
                 let host = (route["hostname"] as? String) ?? ""
                 namesById[peerId] = host.isEmpty ? (ip.isEmpty ? "overlay-\(peerId)" : ip) : host
             }
@@ -281,10 +375,13 @@ final class EasyTierRuntime {
 
     func cidrsJSON() -> String {
         queue.sync {
-            guard let name = primaryName,
-                  let resp = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name),
-                  let routes = resp["routes"] as? [[String: Any]]
-            else { return "[]" }
+            guard let name = primaryName else { return "[]" }
+            let routeCall = callRPC(service: "api.instance.PeerManageRpcService", method: "ListRoute", instanceName: name)
+            if !routeCall.error.isEmpty {
+                debugLog("ListRoute(cidrs) failed: \(routeCall.error)")
+                return "[]"
+            }
+            guard let routes = routeCall.dict?["routes"] as? [[String: Any]] else { return "[]" }
             var cidrs = Set<String>()
             for route in routes {
                 if let inet = parseIpv4Inet(route["ipv4_addr"]) {
@@ -301,25 +398,6 @@ final class EasyTierRuntime {
     }
 
     // MARK: Internals
-
-    private func callRPC(service: String, method: String, instanceName: String) -> [String: Any]? {
-        let payloadObj: [String: Any] = ["instance": ["instance_selector": ["name": instanceName]]]
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadObj),
-              let payload = String(data: payloadData, encoding: .utf8)
-        else { return nil }
-        let response: String? = service.withCString { svc in
-            method.withCString { meth in
-                payload.withCString { body in
-                    etTakeString(et_call_json_rpc(svc, meth, body))
-                }
-            }
-        }
-        guard let text = response,
-              let data = text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return obj
-    }
 
     private func jsonString(_ obj: Any) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
