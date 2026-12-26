@@ -7,6 +7,7 @@
 - Android：免 Root 的 `VpnService` + `hev-socks5-tunnel` 本地隧道，内置 Mihomo / EasyTier 内核。
 - iOS：`NEPacketTunnelProvider` Network Extension 内嵌 Mihomo（gomobile `MihomoCore.xcframework` + gVisor TUN）与 EasyTier（官方 `easytier-ios` 静态库，无 TUN + 本地 SOCKS5 并入 Mihomo 规则）；支持 Mihomo 全局模式与 EasyTier 独立组网模式，同时保留远端控制器模式。EasyTier 被动模式（config-server）暂不支持。
 - 已移除：Root 功能、Root 模块、热点共享、TunHotspot、libsu、vpnhotspotd。
+- EasyTier已经识别一个BUG，在启动后会显示暂无节点数据，实际上已经连上中继服务器。预计修复时间2027年1月。
 
 > iOS 端需要 App Group（默认 `group.com.netbox.app`）在主 App 与 `NetBoxTunnel` 扩展之间共享配置、GEO、EasyTier 配置与日志。首次使用前需在 macOS 上构建 `MihomoCore.xcframework` 和 `EasyTierCore.xcframework`。
 > 特别注意本项目仅提供IPA文件（未签名版），本项目不提供签名服务，该IPA不支持直接安装。
